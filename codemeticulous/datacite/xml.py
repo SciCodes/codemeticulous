@@ -94,7 +94,9 @@ def _schema_path(version: str) -> Path:
         raise ValueError(
             f"Unsupported DataCite XML version: {version}. Supported: {choices}"
         )
-    resource = files("codemeticulous.datacite.schemas").joinpath(version, "metadata.xsd")
+    resource = files("codemeticulous.datacite.schemas").joinpath(
+        version, "metadata.xsd"
+    )
     return Path(str(resource))
 
 
@@ -112,8 +114,11 @@ def validate_datacite_xml(document: str | bytes, version: str) -> None:
             document.encode("utf-8") if isinstance(document, str) else document,
             parser,
         )
-        actual_location = root.get(f"{{{XSI_NAMESPACE}}}schemaLocation", "")
-        if schema_url not in actual_location.split():
+        locations = root.get(f"{{{XSI_NAMESPACE}}}schemaLocation", "").split()
+        if len(locations) % 2:
+            raise ValueError("schemaLocation must contain namespace and URL pairs")
+        pairs = zip(locations[::2], locations[1::2])
+        if (DATACITE_NAMESPACE, schema_url) not in pairs:
             raise ValueError(
                 f"schemaLocation does not declare requested DataCite version {version}"
             )

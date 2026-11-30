@@ -24,7 +24,7 @@ from codemeticulous.datacite.models import (
     RelatedIdentifierType,
     RelationType,
 )
-from codemeticulous.datacite.xml import _schema_path
+from codemeticulous.datacite.xml import DATACITE_NAMESPACE, _schema_path
 from codemeticulous.models import Agent, Identifier, SoftwareMetadata
 from codemeticulous.standards import STANDARDS
 
@@ -163,6 +163,27 @@ def test_datacite_versions_produce_distinct_documents() -> None:
     assert xml_45 != xml_46
     with pytest.raises(ValueError, match="does not declare requested"):
         validate_document(xml_45, "datacite.xml", "4.6")
+
+
+def test_datacite_schema_location_pairs_namespace_with_requested_version() -> None:
+    schema_45 = "https://schema.datacite.org/meta/kernel-4.5/metadata.xsd"
+    schema_46 = "https://schema.datacite.org/meta/kernel-4.6/metadata.xsd"
+    result = convert("codemeta", "datacite.xml", CODEMETA, target_version="4.5")
+    document = serialize(result.value, "datacite.xml", "4.5")
+    document = document.replace(
+        f'{DATACITE_NAMESPACE} {schema_45}"',
+        f'{DATACITE_NAMESPACE} {schema_45} urn:other {schema_46}"',
+    )
+
+    validate_document(document, "datacite.xml", "4.5")
+    with pytest.raises(
+        ValueError, match=r"does not declare requested DataCite version 4\.6"
+    ):
+        validate_document(document, "datacite.xml", "4.6")
+
+    incomplete = document.replace(f'{schema_46}"', '"')
+    with pytest.raises(ValueError, match="must contain namespace and URL pairs"):
+        validate_document(incomplete, "datacite.xml", "4.5")
 
 
 def test_datacite_46_specific_values_are_rejected_by_45() -> None:
