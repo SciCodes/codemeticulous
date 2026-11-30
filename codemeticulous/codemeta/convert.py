@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from string import ascii_lowercase, ascii_uppercase
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -26,6 +27,9 @@ from codemeticulous.models import (
     RelatedResource,
     SoftwareMetadata,
 )
+
+# DOI equivalence folds only ASCII letters.
+_DOI_CASE_TRANSLATION = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 RELATIONS = {
     "citation": "cites",
@@ -399,9 +403,21 @@ def codemeta_to_software_metadata(
         relations=relations,
     )
     if data.id:
-        metadata.identifiers.insert(
-            0, _identifier(data.id) or Identifier(value=data.id)
-        )
+        node_id = _identifier(data.id) or Identifier(value=data.id)
+        node_doi_key = node_id.value.translate(_DOI_CASE_TRANSLATION)
+        if node_id.scheme == "DOI" and any(
+            (doi := normalize_doi(item.value)) is not None
+            and doi.translate(_DOI_CASE_TRANSLATION) != node_doi_key
+            for item in metadata.identifiers
+            if (item.scheme or "").lower() == "doi"
+        ):
+            issues.append(
+                _issue(
+                    "@id",
+                    "@id and identifier contain distinct DOIs with an unclear relationship",
+                )
+            )
+        metadata.identifiers.insert(0, node_id)
     for field in UNSUPPORTED_SOURCE_FIELDS:
         if _field_value(data, field) is not None:
             issues.append(

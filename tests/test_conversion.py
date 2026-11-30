@@ -97,6 +97,35 @@ def test_codemeta_doi_prefix_converts_to_valid_cff() -> None:
     assert result.value.doi == "10.1234/alternate"
 
 
+@pytest.mark.parametrize(
+    ("identifier", "warns"),
+    [
+        (
+            {"@type": "PropertyValue", "propertyID": "doi", "value": "10.1234/other"},
+            True,
+        ),
+        ("doi:10.1234/EXAMPLE", False),
+        ("local-catalog-id", False),
+    ],
+)
+def test_warns_about_distinct_codemeta_dois(
+    identifier: str | dict[str, str], warns: bool
+) -> None:
+    result = convert(
+        "codemeta",
+        "datacite.xml",
+        {**CODEMETA, "identifier": identifier},
+        target_version="4.6",
+    )
+
+    assert result.value.doi == "10.1234/example"
+    has_warning = any(
+        issue.path == "@id" and "contain distinct DOIs" in issue.message
+        for issue in result.issues
+    )
+    assert has_warning is warns
+
+
 @pytest.mark.parametrize("version", ["4.5", "4.6"])
 def test_datacite_xml_serializes_and_validates_against_xsd(version: str) -> None:
     result = convert(

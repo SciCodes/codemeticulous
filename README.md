@@ -70,6 +70,13 @@ for issue in result.issues:
 Input validation and target construction failures raise `ConversionError`.
 Issues are warnings: they do not make a successful conversion fail.
 
+When converting CodeMeta to CFF or DataCite, Codemeticulous uses the DOI in
+`@id` as the primary DOI if present, with a DOI from `identifier` as a
+fallback. Use the release DOI in `@id` for a release record, or the concept
+DOI for a project-level record. If `@id` and `identifier` contain distinct
+DOIs, conversion warns that their relationship is unclear and uses the DOI
+from `@id`.
+
 ## Structured agent collection
 
 Agents and other metadata providers can return a canonical, provenance-bearing
