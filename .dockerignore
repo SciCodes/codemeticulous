@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!LICENSE
+!README.md
+!pyproject.toml
+!uv.lock
+!codemeticulous/
+!codemeticulous/**
+!scripts/
+!scripts/smoke_release.py
+**/__pycache__/
+**/*.py[cod]

@@ -19,7 +19,7 @@
             "roleName": "Developer"
         }
     ],
-    "codeRepository": "https://github.com/sgfost/codemeticulous/",
+    "codeRepository": "https://github.com/SciCodes/codemeticulous",
     "dateCreated": "2024-11-05",
     "description": "validate and convert between software metadata standards with pydantic",
     "keywords": [
@@ -28,12 +28,12 @@
         "research software",
         "FAIR"
     ],
-    "license": "https://spdx.org/licenses/GPL-3.0",
+    "license": "https://spdx.org/licenses/GPL-3.0-or-later",
     "name": "codemeticulous",
     "programmingLanguage": "Python 3",
-    "softwareRequirements": "Python 3.10",
+    "softwareRequirements": "Python >=3.11",
     "version": "0.1.0",
-    "continuousIntegration": "https://github.com/sgfost/codemeticulous/actions/",
-    "issueTracker": "https://github.com/sgfost/codemeticulous/issues"
+    "continuousIntegration": "https://github.com/SciCodes/codemeticulous/actions",
+    "issueTracker": "https://github.com/SciCodes/codemeticulous/issues"
 }
 
