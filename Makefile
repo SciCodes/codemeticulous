@@ -63,7 +63,7 @@ release-check:
 smoke-wheel: package-check
 	@version=$$($(READ_VERSION)) && \
 		$(UV) run --no-project --isolated --with "$(WHEEL)" \
-			python scripts/smoke_release.py "$$version"
+			python scripts/smoke_release.py "$$version" --check-skill
 
 release-test: release-check check smoke-wheel
 	@version=$$($(READ_VERSION)) && \
@@ -73,4 +73,4 @@ smoke-test:
 	@version=$$($(READ_VERSION)) && \
 		wheel=$$($(UV) run --locked python scripts/check_release.py --testpypi-wheel) && \
 		$(UV) run --no-project --isolated --default-index https://pypi.org/simple/ \
-			--with "codemeticulous @ $$wheel" python scripts/smoke_release.py "$$version"
+			--with "codemeticulous @ $$wheel" python scripts/smoke_release.py "$$version" --check-skill

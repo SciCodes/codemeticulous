@@ -10,10 +10,38 @@ from importlib.metadata import version
 from pathlib import Path
 
 
+def check_skill_installation(cli: str, root: Path) -> None:
+    name = "research-software-metadata"
+    subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+    subprocess.run(
+        [cli, "skill", "install", name, "--agent", "all"], cwd=root, check=True
+    )
+    expected_files = (
+        "SKILL.md",
+        "references/collection-contract.md",
+        "references/report-template.md",
+        "references/source-discovery.md",
+        "references/supported-formats.md",
+    )
+    for directory in (".agents", ".claude"):
+        skill = root / directory / "skills" / name
+        for filename in expected_files:
+            path = skill / filename
+            if not path.is_file() or path.stat().st_size == 0:
+                raise RuntimeError(f"Missing or empty installed skill file: {path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("expected_version")
+    parser.add_argument(
+        "--check-skill",
+        action="store_true",
+        help="Install the bundled skill using Git.",
+    )
     args = parser.parse_args()
+    if args.check_skill and shutil.which("git") is None:
+        parser.error("Git is required for --check-skill")
     installed = version("codemeticulous")
     if installed != args.expected_version:
         parser.error(f"expected version {args.expected_version}, found {installed}")
@@ -29,8 +57,11 @@ def main() -> None:
                 {
                     "@context": "https://w3id.org/codemeta/3.0",
                     "@type": "SoftwareSourceCode",
+                    "@id": "https://doi.org/10.1234/example",
                     "name": "Example",
                     "description": "A release smoke test.",
+                    "datePublished": "2024-01-01",
+                    "publisher": {"@type": "Organization", "name": "Example Archive"},
                     "author": {
                         "@type": "Person",
                         "name": "Ada Lee",
@@ -71,26 +102,34 @@ def main() -> None:
         ):
             raise RuntimeError(f"Unexpected validation summary: {summary}")
 
-        subprocess.run(
-            [
-                cli,
-                "convert",
-                "--from",
-                "codemeta",
-                "--to",
-                "cff",
-                "--output",
-                "CITATION.cff",
-                "codemeta.json",
-            ],
-            cwd=root,
-            check=True,
-        )
-        subprocess.run(
-            [cli, "validate", "--format", "cff", "CITATION.cff"],
-            cwd=root,
-            check=True,
-        )
+        for format_name, output, version_options in (
+            ("cff", "CITATION.cff", ()),
+            ("datacite.xml", "datacite-4.5.xml", ("--version", "4.5")),
+            ("datacite.xml", "datacite-4.6.xml", ("--version", "4.6")),
+        ):
+            subprocess.run(
+                [
+                    cli,
+                    "convert",
+                    "--from",
+                    "codemeta",
+                    "--to",
+                    format_name,
+                    *version_options,
+                    "--output",
+                    output,
+                    "codemeta.json",
+                ],
+                cwd=root,
+                check=True,
+            )
+            subprocess.run(
+                [cli, "validate", "--format", format_name, *version_options, output],
+                cwd=root,
+                check=True,
+            )
+        if args.check_skill:
+            check_skill_installation(cli, root)
     print(f"Installed Codemeticulous {installed} passed the CLI smoke test.")
 
 
