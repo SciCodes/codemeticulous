@@ -25,8 +25,8 @@ jobs:
         run: uv python install
       - name: Install the project
         run: uv sync --locked
-      - name: Run tests
-        run: uv run --locked pytest tests
+      - name: Run tests and strict API type checks
+        run: make check
       - name: Check the distributions and installed CLI
         run: make smoke-wheel
 

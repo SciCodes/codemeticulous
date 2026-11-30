@@ -49,25 +49,35 @@ image from a local checkout, run `docker build -t codemeticulous:local .`.
 ## Python API
 
 ```python
-from codemeticulous import convert
+from codemeticulous import Cff, SourceFormat, convert, serialize, validate_document
+
+target = Cff()
 
 result = convert(
-    "codemeta",
-    "cff",
+    SourceFormat.CODEMETA,
+    target,
     {
         "@type": "SoftwareSourceCode",
         "name": "My Tool",
         "author": {"@type": "Person", "name": "Example Author"},
     },
-    target_version="1.2.0",
 )
 
-print(result.value)
+document = serialize(result.value, target)
+validate_document(document, target)
+print(document)
 for issue in result.issues:
     print(issue.path, issue.message)
 ```
 
-Input validation and target construction failures raise `ConversionError`.
+The Python API takes a `SourceFormat` enum and a typed target. `Cff()` selects
+CFF 1.2.0, `CodeMetaJson()` selects CodeMeta 3.0, and `SoftwareMetadataJson()`
+selects the canonical model's version 1. `DataCiteJson()` uses the DataCite 4.6
+JSON model. For XML, choose a `DataCiteVersion` when constructing
+`DataCiteXml`. Reuse the target for conversion, serialization, and validation.
+The CLI accepts format names and versions as strings.
+
+Source validation and target model construction failures raise `ConversionError`.
 Issues are warnings: they do not make a successful conversion fail.
 
 When converting CodeMeta to CFF or DataCite, Codemeticulous uses the DOI in
@@ -83,17 +93,20 @@ Agents and other metadata providers can return a canonical, provenance-bearing
 collection without depending on a particular LLM SDK:
 
 ```python
-from codemeticulous import collection_json_schema, convert, validate_collection
+from codemeticulous import (
+    DataCiteVersion,
+    DataCiteXml,
+    SourceFormat,
+    collection_json_schema,
+    convert,
+    validate_collection,
+)
 
 schema = collection_json_schema()  # Supply this to a structured-output provider.
 collected = validate_collection(provider_output)
 
-result = convert(
-    "collected-software-metadata",
-    "datacite.xml",
-    collected,
-    target_version="4.6",
-)
+target = DataCiteXml(DataCiteVersion.V4_6)
+result = convert(SourceFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
 ```
 
 The collection contract requires selected evidence for every populated

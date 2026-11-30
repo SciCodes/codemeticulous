@@ -3,19 +3,17 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Never, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
-from jsonschema.exceptions import ValidationError as SchemaValidationError
+from jsonschema.exceptions import SchemaError, ValidationError as SchemaValidationError
 from pydantic import BaseModel, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema
 
-from codemeticulous.convert import VALIDATION_MODELS
 from codemeticulous.datacite.xml import validate_datacite_xml
-from codemeticulous.formats import require_version
-from codemeticulous.models import SoftwareMetadata
+from codemeticulous.targets import Cff, DataCiteXml, ModelT, Target
 
 if TYPE_CHECKING:
     from referencing._core import Resolver
@@ -72,6 +70,8 @@ def _check_references(
 
 def load_profile(path: Path) -> tuple[str, Draft202012Validator]:
     schema = load_json(path)
+    if not isinstance(schema, (dict, bool)):
+        raise SchemaError("A JSON Schema must be an object or a boolean")
     Draft202012Validator.check_schema(schema)
     registry = Registry()
     resource = DRAFT202012.create_resource(schema)
@@ -96,7 +96,7 @@ def schema_finding(error: SchemaValidationError) -> Finding:
         "pointer": _pointer(error.absolute_path),
         "message": error.message,
     }
-    if error.validator is not None:
+    if isinstance(error.validator, str):
         finding["keyword"] = error.validator
     if error.context:
         finding["details"] = [schema_finding(child) for child in error.context]
@@ -140,35 +140,33 @@ def model_findings(model: type[BaseModel], data: object) -> list[Finding]:
 
 
 def validate_document(
-    document: str | bytes | Mapping[str, Any], format_name: str, version: str
+    document: str | bytes | Mapping[str, object], target: Target[ModelT]
 ) -> None:
-    normalized = require_version(format_name, version)
-    if normalized == "datacite":
+    if not isinstance(target, Target):
+        raise ValueError("target must be a Target")
+    if isinstance(target, DataCiteXml):
         if isinstance(document, Mapping):
             raise ValueError("DataCite validation expects an XML document")
-        validate_datacite_xml(document, version)
+        validate_datacite_xml(document, target.version)
         return
 
     try:
         if isinstance(document, Mapping):
             data = dict(document)
-        elif normalized == "cff":
+        elif isinstance(target, Cff):
             data = yaml.safe_load(document)
         else:
             data = json.loads(document, parse_constant=_reject_json_constant)
-        model = (
-            SoftwareMetadata
-            if normalized == "software-metadata"
-            else VALIDATION_MODELS[normalized]
-        )
-        model.model_validate(data)
+        target.model.model_validate(data)
     except (json.JSONDecodeError, yaml.YAMLError, ValidationError, TypeError) as exc:
-        raise ValueError(f"Invalid {format_name} {version} document: {exc}") from exc
+        raise ValueError(
+            f"Invalid {target.name} {target.version.value} document: {exc}"
+        ) from exc
 
 
-def validate_file(path: str | Path, format_name: str, version: str) -> None:
+def validate_file(path: str | Path, target: Target[ModelT]) -> None:
     try:
         document = Path(path).read_bytes()
     except OSError as exc:
         raise ValueError(f"Failed to load file: {path}. {exc}") from exc
-    validate_document(document, format_name, version)
+    validate_document(document, target)

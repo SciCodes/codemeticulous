@@ -1,40 +1,24 @@
-from __future__ import annotations
-
-from codemeticulous.conversion import ConversionError
-
-FORMAT_ALIASES = {
-    "codemeta.json": "codemeta",
-    "datacite.xml": "datacite",
-}
-
-SUPPORTED_VERSIONS: dict[str, tuple[str, ...]] = {
-    "software-metadata": ("1",),
-    "codemeta": ("3.0",),
-    "cff": ("1.2.0",),
-    "datacite": ("4.5", "4.6"),
-}
+from enum import Enum
 
 
-def normalize_format(format_name: str) -> str:
-    return FORMAT_ALIASES.get(format_name, format_name)
+class SourceFormat(Enum):
+    CODEMETA = "codemeta"
+    SOFTWARE_METADATA = "software-metadata"
+    COLLECTED_SOFTWARE_METADATA = "collected-software-metadata"
 
 
-def require_version(format_name: str, version: str) -> str:
-    normalized = normalize_format(format_name)
-    supported = SUPPORTED_VERSIONS.get(normalized)
-    if supported is None:
-        raise ConversionError(f"Unsupported format: {format_name}")
-    if version not in supported:
-        choices = ", ".join(supported)
-        raise ConversionError(
-            f"Unsupported {format_name} version: {version}. Supported: {choices}"
-        )
-    return normalized
+class SoftwareMetadataVersion(Enum):
+    V1 = "1"
 
 
-__all__ = [
-    "FORMAT_ALIASES",
-    "SUPPORTED_VERSIONS",
-    "normalize_format",
-    "require_version",
-]
+class CodeMetaVersion(Enum):
+    V3_0 = "3.0"
+
+
+class CffVersion(Enum):
+    V1_2_0 = "1.2.0"
+
+
+class DataCiteVersion(Enum):
+    V4_5 = "4.5"
+    V4_6 = "4.6"

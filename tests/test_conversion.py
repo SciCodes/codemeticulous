@@ -3,11 +3,21 @@ from importlib.resources import files
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 from pydantic_codemeta import CodeMetaV3
 
 from codemeticulous import convert as public_convert
-from codemeticulous import serialize, validate_document
+from codemeticulous import (
+    Cff,
+    CodeMetaJson,
+    DataCiteJson,
+    DataCiteVersion,
+    DataCiteXml,
+    SoftwareMetadataJson,
+    SourceFormat,
+    serialize,
+    validate_document,
+    validate_file,
+)
 from codemeticulous.cff import software_metadata_to_cff
 from codemeticulous.cff.models import CitationFileFormat
 from codemeticulous.codemeta import (
@@ -49,8 +59,8 @@ CODEMETA = {
 
 
 def test_serialize_checks_the_software_metadata_model() -> None:
-    with pytest.raises(ValidationError, match="title"):
-        serialize(RegisteredCodeMetaV3(name="Tool"), "software-metadata", "1")
+    with pytest.raises(ConversionError, match="requires SoftwareMetadata"):
+        serialize(RegisteredCodeMetaV3(name="Tool"), SoftwareMetadataJson())
 
 
 def test_standard_registry_uses_implemented_adapters() -> None:
@@ -69,14 +79,13 @@ def test_standard_registry_uses_implemented_adapters() -> None:
 
 def test_codemeta_json_serializes_and_validates_explicit_version() -> None:
     result = convert(
-        "codemeta.json",
-        "codemeta.json",
+        SourceFormat.CODEMETA,
+        CodeMetaJson(),
         CODEMETA,
-        target_version="3.0",
     )
 
-    document = serialize(result.value, "codemeta.json", "3.0")
-    validate_document(document, "codemeta.json", "3.0")
+    document = serialize(result.value, CodeMetaJson())
+    validate_document(document, CodeMetaJson())
 
     assert json.loads(document)["@context"] == "https://w3id.org/codemeta/3.0"
 
@@ -90,11 +99,21 @@ def test_codemeta_doi_prefix_converts_to_valid_cff() -> None:
         "identifier": "doi:10.1234/alternate",
     }
 
-    result = convert("codemeta", "cff", source, target_version="1.2.0")
-    document = serialize(result.value, "cff", "1.2.0")
-    validate_document(document, "cff", "1.2.0")
+    result = convert(SourceFormat.CODEMETA, Cff(), source)
+    document = serialize(result.value, Cff())
+    validate_document(document, Cff())
 
     assert result.value.doi == "10.1234/alternate"
+
+
+def test_datacite_json_target_serializes_and_validates_json(tmp_path: Path) -> None:
+    target = DataCiteJson()
+    result = convert(SourceFormat.CODEMETA, target, CODEMETA)
+    path = tmp_path / "datacite.json"
+    path.write_text(serialize(result.value, target), encoding="utf-8")
+
+    assert json.loads(path.read_text(encoding="utf-8"))["doi"] == "10.1234/example"
+    validate_file(path, target)
 
 
 @pytest.mark.parametrize(
@@ -112,10 +131,9 @@ def test_warns_about_distinct_codemeta_dois(
     identifier: str | dict[str, str], warns: bool
 ) -> None:
     result = convert(
-        "codemeta",
-        "datacite.xml",
+        SourceFormat.CODEMETA,
+        DataCiteXml(DataCiteVersion.V4_6),
         {**CODEMETA, "identifier": identifier},
-        target_version="4.6",
     )
 
     assert result.value.doi == "10.1234/example"
@@ -126,27 +144,29 @@ def test_warns_about_distinct_codemeta_dois(
     assert has_warning is warns
 
 
-@pytest.mark.parametrize("version", ["4.5", "4.6"])
-def test_datacite_xml_serializes_and_validates_against_xsd(version: str) -> None:
-    result = convert(
-        "codemeta",
-        "datacite.xml",
-        CODEMETA,
-        target_version=version,
-    )
+@pytest.mark.parametrize("version", list(DataCiteVersion))
+def test_datacite_xml_serializes_and_validates_against_xsd(
+    version: DataCiteVersion,
+) -> None:
+    target = DataCiteXml(version)
+    result = convert(SourceFormat.CODEMETA, target, CODEMETA)
 
-    document = serialize(result.value, "datacite.xml", version)
-    validate_document(document, "datacite.xml", version)
+    document = serialize(result.value, target)
+    validate_document(document, target)
 
-    assert f"kernel-{version}/metadata.xsd" in document
+    assert f"kernel-{version.value}/metadata.xsd" in document
     assert '<identifier identifierType="DOI">10.1234/example</identifier>' in document
     assert 'resourceTypeGeneral="Software"' in document
 
 
-@pytest.mark.parametrize("version", ["4.5", "4.6"])
-def test_datacite_xsd_uses_packaged_schema_resource(version: str) -> None:
+@pytest.mark.parametrize("version", list(DataCiteVersion))
+def test_datacite_xsd_uses_packaged_schema_resource(version: DataCiteVersion) -> None:
     expected = Path(
-        str(files("codemeticulous.datacite.schemas").joinpath(version, "metadata.xsd"))
+        str(
+            files("codemeticulous.datacite.schemas").joinpath(
+                version.value, "metadata.xsd"
+            )
+        )
     )
 
     assert _schema_path(version) == expected
@@ -154,40 +174,44 @@ def test_datacite_xsd_uses_packaged_schema_resource(version: str) -> None:
 
 
 def test_datacite_versions_produce_distinct_documents() -> None:
-    result_45 = convert("codemeta", "datacite", CODEMETA, target_version="4.5")
-    result_46 = convert("codemeta", "datacite", CODEMETA, target_version="4.6")
+    result_45 = convert(
+        SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_5), CODEMETA
+    )
+    result_46 = convert(
+        SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), CODEMETA
+    )
 
-    xml_45 = serialize(result_45.value, "datacite.xml", "4.5")
-    xml_46 = serialize(result_46.value, "datacite.xml", "4.6")
+    xml_45 = serialize(result_45.value, DataCiteXml(DataCiteVersion.V4_5))
+    xml_46 = serialize(result_46.value, DataCiteXml(DataCiteVersion.V4_6))
 
     assert xml_45 != xml_46
     with pytest.raises(ValueError, match="does not declare requested"):
-        validate_document(xml_45, "datacite.xml", "4.6")
+        validate_document(xml_45, DataCiteXml(DataCiteVersion.V4_6))
 
 
 def test_datacite_schema_location_pairs_namespace_with_requested_version() -> None:
     schema_45 = "https://schema.datacite.org/meta/kernel-4.5/metadata.xsd"
     schema_46 = "https://schema.datacite.org/meta/kernel-4.6/metadata.xsd"
-    result = convert("codemeta", "datacite.xml", CODEMETA, target_version="4.5")
-    document = serialize(result.value, "datacite.xml", "4.5")
+    result = convert(SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_5), CODEMETA)
+    document = serialize(result.value, DataCiteXml(DataCiteVersion.V4_5))
     document = document.replace(
         f'{DATACITE_NAMESPACE} {schema_45}"',
         f'{DATACITE_NAMESPACE} {schema_45} urn:other {schema_46}"',
     )
 
-    validate_document(document, "datacite.xml", "4.5")
+    validate_document(document, DataCiteXml(DataCiteVersion.V4_5))
     with pytest.raises(
         ValueError, match=r"does not declare requested DataCite version 4\.6"
     ):
-        validate_document(document, "datacite.xml", "4.6")
+        validate_document(document, DataCiteXml(DataCiteVersion.V4_6))
 
     incomplete = document.replace(f'{schema_46}"', '"')
     with pytest.raises(ValueError, match="must contain namespace and URL pairs"):
-        validate_document(incomplete, "datacite.xml", "4.5")
+        validate_document(incomplete, DataCiteXml(DataCiteVersion.V4_5))
 
 
 def test_datacite_46_specific_values_are_rejected_by_45() -> None:
-    result = convert("codemeta", "datacite", CODEMETA, target_version="4.6")
+    result = convert(SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), CODEMETA)
     record = result.value.model_copy(
         update={
             "relatedIdentifiers": [
@@ -200,27 +224,25 @@ def test_datacite_46_specific_values_are_rejected_by_45() -> None:
         }
     )
 
-    xml_46 = serialize(record, "datacite.xml", "4.6")
-    validate_document(xml_46, "datacite.xml", "4.6")
+    xml_46 = serialize(record, DataCiteXml(DataCiteVersion.V4_6))
+    validate_document(xml_46, DataCiteXml(DataCiteVersion.V4_6))
     with pytest.raises(ConversionError, match="Invalid DataCite 4.5 XML"):
-        serialize(record, "datacite.xml", "4.5")
+        serialize(record, DataCiteXml(DataCiteVersion.V4_5))
 
 
-def test_version_is_required_and_unsupported_versions_fail_clearly() -> None:
-    with pytest.raises(TypeError):
-        convert("codemeta", "codemeta", CODEMETA)
-    with pytest.raises(ConversionError, match="Unsupported codemeta.json version"):
-        convert("codemeta", "codemeta.json", CODEMETA, target_version="2.0")
+def test_datacite_xml_requires_a_typed_version() -> None:
+    with pytest.raises(TypeError, match="must be a DataCiteVersion"):
+        DataCiteXml("4.6")
 
 
 def test_datacite_xml_refuses_to_fabricate_missing_identifier() -> None:
     source = dict(CODEMETA)
     source.pop("@id")
     source.pop("identifier")
-    result = convert("codemeta", "datacite.xml", source, target_version="4.6")
+    result = convert(SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), source)
 
     with pytest.raises(ConversionError, match="requires a DOI identifier"):
-        serialize(result.value, "datacite.xml", "4.6")
+        serialize(result.value, DataCiteXml(DataCiteVersion.V4_6))
 
 
 def test_top_level_convert_is_callable() -> None:
@@ -229,10 +251,9 @@ def test_top_level_convert_is_callable() -> None:
 
 def test_convert_returns_software_metadata_with_issues() -> None:
     result = convert(
-        "codemeta",
-        "software-metadata",
+        SourceFormat.CODEMETA,
+        SoftwareMetadataJson(),
         {"@type": "SoftwareSourceCode", "name": "Tool", "author": "Unknown author"},
-        target_version="1",
     )
 
     assert result.value.title == "Tool"
@@ -249,10 +270,9 @@ def test_convert_accepts_canonical_software_metadata_input() -> None:
     )
 
     result = convert(
-        "software-metadata",
-        "datacite.xml",
+        SourceFormat.SOFTWARE_METADATA,
+        DataCiteXml(DataCiteVersion.V4_6),
         source,
-        target_version="4.6",
     )
 
     assert isinstance(result.value, DataCite)
@@ -261,8 +281,8 @@ def test_convert_accepts_canonical_software_metadata_input() -> None:
 
 def test_convert_accepts_and_validates_structured_collection_input() -> None:
     result = convert(
-        "collected-software-metadata",
-        "software-metadata",
+        SourceFormat.COLLECTED_SOFTWARE_METADATA,
+        SoftwareMetadataJson(),
         {
             "requested_identifier": "https://example.org/tool",
             "metadata": {"title": "Tool"},
@@ -289,7 +309,6 @@ def test_convert_accepts_and_validates_structured_collection_input() -> None:
                 }
             ],
         },
-        target_version="1",
     )
 
     assert result.value.title == "Tool"
@@ -298,8 +317,8 @@ def test_convert_accepts_and_validates_structured_collection_input() -> None:
 def test_convert_rejects_collection_with_unprovenanced_metadata() -> None:
     with pytest.raises(ConversionError, match="lack selected provenance"):
         convert(
-            "collected-software-metadata",
-            "software-metadata",
+            SourceFormat.COLLECTED_SOFTWARE_METADATA,
+            SoftwareMetadataJson(),
             {
                 "metadata": {"title": "Tool", "version": "1.0"},
                 "sources": [
@@ -325,14 +344,13 @@ def test_convert_rejects_collection_with_unprovenanced_metadata() -> None:
                     }
                 ],
             },
-            target_version="1",
         )
 
 
 def test_convert_aggregates_input_and_output_issues() -> None:
     result = convert(
-        "codemeta",
-        "datacite",
+        SourceFormat.CODEMETA,
+        DataCiteJson(),
         {
             "@type": "SoftwareSourceCode",
             "name": "Tool",
@@ -341,7 +359,6 @@ def test_convert_aggregates_input_and_output_issues() -> None:
             "datePublished": "2024-01-01",
             "downloadUrl": "https://example.org/download",
         },
-        target_version="4.6",
     )
 
     assert result.value.publicationYear == "2024"
@@ -354,23 +371,24 @@ def test_convert_aggregates_input_and_output_issues() -> None:
 
 def test_convert_rejects_unsupported_directions() -> None:
     with pytest.raises(ConversionError):
-        convert("datacite", "software-metadata", {}, target_version="1")
+        convert("datacite", SoftwareMetadataJson(), {})
     with pytest.raises(ConversionError):
-        convert("codemeta", "unknown", {}, target_version="1")
+        convert(SourceFormat.CODEMETA, "unknown", {})
 
 
 @pytest.mark.parametrize(
     ("target", "expected_type"),
     [
-        ("software-metadata", SoftwareMetadata),
-        ("codemeta", CodeMetaV3),
-        ("cff", CitationFileFormat),
-        ("datacite", DataCite),
+        (SoftwareMetadataJson(), SoftwareMetadata),
+        (CodeMetaJson(), CodeMetaV3),
+        (Cff(), CitationFileFormat),
+        (DataCiteJson(), DataCite),
+        (DataCiteXml(DataCiteVersion.V4_5), DataCite),
     ],
 )
-def test_convert_supports_each_target(target: str, expected_type: type) -> None:
+def test_convert_supports_each_target(target, expected_type: type) -> None:
     result = convert(
-        "codemeta",
+        SourceFormat.CODEMETA,
         target,
         {
             "@type": "SoftwareSourceCode",
@@ -379,12 +397,6 @@ def test_convert_supports_each_target(target: str, expected_type: type) -> None:
             "publisher": {"@type": "Organization", "name": "Press"},
             "datePublished": "2024-01-01",
         },
-        target_version={
-            "software-metadata": "1",
-            "codemeta": "3.0",
-            "cff": "1.2.0",
-            "datacite": "4.6",
-        }[target],
     )
 
     assert isinstance(result.value, expected_type)

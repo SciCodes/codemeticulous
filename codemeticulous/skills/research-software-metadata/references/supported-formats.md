@@ -31,17 +31,22 @@ codemeticulous validate --format TARGET --version VERSION OUTPUT
 Python API equivalent:
 
 ```python
-from codemeticulous import convert, serialize, validate_document
-
-result = convert(
-    "collected-software-metadata",
-    target,
-    collected,
-    target_version=version,
+from codemeticulous import (
+    DataCiteVersion,
+    DataCiteXml,
+    SourceFormat,
+    convert,
+    serialize,
+    validate_document,
 )
-document = serialize(result.value, target, version)
-validate_document(document, target, version)
+
+target = DataCiteXml(DataCiteVersion.V4_6)  # For a request for DataCite XML 4.6.
+result = convert(SourceFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
+document = serialize(result.value, target)
+validate_document(document, target)
 ```
+
+Use `CodeMetaJson()` or `Cff()` for those targets.
 
 ## CodeMeta 3.0
 

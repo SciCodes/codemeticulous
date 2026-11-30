@@ -10,6 +10,21 @@ from .provenance import (
     validate_collection,
 )
 from .convert import convert
+from .formats import (
+    CffVersion,
+    CodeMetaVersion,
+    DataCiteVersion,
+    SoftwareMetadataVersion,
+    SourceFormat,
+)
+from .targets import (
+    Cff,
+    CodeMetaJson,
+    DataCiteJson,
+    DataCiteXml,
+    SoftwareMetadataJson,
+    Target,
+)
 from .serialization import serialize
 from .validation import validate_document, validate_file
 from .models import (
@@ -27,6 +42,13 @@ __all__ = [
     "Agent",
     "Affiliation",
     "Contribution",
+    "Cff",
+    "CffVersion",
+    "CodeMetaJson",
+    "CodeMetaVersion",
+    "DataCiteJson",
+    "DataCiteVersion",
+    "DataCiteXml",
     "CollectedSoftwareMetadata",
     "CollectionStatus",
     "ConversionError",
@@ -40,6 +62,10 @@ __all__ = [
     "RelatedResource",
     "SourceReference",
     "SoftwareMetadata",
+    "SoftwareMetadataJson",
+    "SoftwareMetadataVersion",
+    "SourceFormat",
+    "Target",
     "collection_json_schema",
     "serialize",
     "validate_document",

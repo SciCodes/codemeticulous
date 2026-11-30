@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help sync lock lock-check test format format-check check build package \
+.PHONY: help sync lock lock-check test type-check format format-check check build package \
 	package-check release-check release-test smoke-wheel smoke-test
 
 UV ?= uv
@@ -17,7 +17,8 @@ help:
 	@echo "  make test         - run the test suite"
 	@echo "  make format       - format Python sources and tests"
 	@echo "  make format-check - check Python formatting without changing files"
-	@echo "  make check        - validate the lockfile and run the test suite"
+	@echo "  make type-check   - check the Python API with strict mypy"
+	@echo "  make check        - validate the lockfile and run tests and type checks"
 	@echo "  make build        - run tests and check the built distributions"
 	@echo "  make release-check - verify version and changelog metadata"
 	@echo "  make smoke-wheel  - build, check, and test the wheel in isolation"
@@ -36,13 +37,16 @@ lock-check:
 test:
 	$(UV) run --frozen python -m pytest tests
 
+type-check:
+	$(UV) run --frozen mypy
+
 format:
 	$(UV) run --frozen black --extend-exclude '$(BLACK_EXCLUDE)' codemeticulous tests
 
 format-check:
 	$(UV) run --frozen black --check --extend-exclude '$(BLACK_EXCLUDE)' codemeticulous tests
 
-check: lock-check test
+check: lock-check test type-check
 
 build: check package-check
 

@@ -10,11 +10,11 @@ from lxml import etree
 
 from codemeticulous.conversion import ConversionError
 from codemeticulous.datacite.models import DataCite
+from codemeticulous.formats import DataCiteVersion
 
 DATACITE_NAMESPACE = "http://datacite.org/schema/kernel-4"
 XSI_NAMESPACE = "http://www.w3.org/2001/XMLSchema-instance"
 XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
-SUPPORTED_XML_VERSIONS = ("4.5", "4.6")
 
 
 def _value(value: Any) -> str:
@@ -88,26 +88,27 @@ def _person(parent: etree._Element, person: Any, *, contributor: bool) -> None:
         )
 
 
-def _schema_path(version: str) -> Path:
-    if version not in SUPPORTED_XML_VERSIONS:
-        choices = ", ".join(SUPPORTED_XML_VERSIONS)
-        raise ValueError(
-            f"Unsupported DataCite XML version: {version}. Supported: {choices}"
-        )
+def _schema_path(version: DataCiteVersion) -> Path:
     resource = files("codemeticulous.datacite.schemas").joinpath(
-        version, "metadata.xsd"
+        version.value, "metadata.xsd"
     )
     return Path(str(resource))
 
 
+def _schema_url(version: DataCiteVersion) -> str:
+    if not isinstance(version, DataCiteVersion):
+        raise TypeError("DataCite XML version must be a DataCiteVersion")
+    return f"https://schema.datacite.org/meta/kernel-{version.value}/metadata.xsd"
+
+
 @lru_cache(maxsize=None)
-def _schema(version: str) -> etree.XMLSchema:
+def _schema(version: DataCiteVersion) -> etree.XMLSchema:
     parser = etree.XMLParser(resolve_entities=False, no_network=True)
     return etree.XMLSchema(etree.parse(str(_schema_path(version)), parser))
 
 
-def validate_datacite_xml(document: str | bytes, version: str) -> None:
-    schema_url = f"https://schema.datacite.org/meta/kernel-{version}/metadata.xsd"
+def validate_datacite_xml(document: str | bytes, version: DataCiteVersion) -> None:
+    schema_url = _schema_url(version)
     try:
         parser = etree.XMLParser(resolve_entities=False, no_network=True)
         root = etree.fromstring(
@@ -120,15 +121,15 @@ def validate_datacite_xml(document: str | bytes, version: str) -> None:
         pairs = zip(locations[::2], locations[1::2])
         if (DATACITE_NAMESPACE, schema_url) not in pairs:
             raise ValueError(
-                f"schemaLocation does not declare requested DataCite version {version}"
+                f"schemaLocation does not declare requested DataCite version {version.value}"
             )
         _schema(version).assertValid(root)
     except (etree.XMLSyntaxError, etree.DocumentInvalid, OSError) as exc:
-        raise ValueError(f"Invalid DataCite {version} XML: {exc}") from exc
+        raise ValueError(f"Invalid DataCite {version.value} XML: {exc}") from exc
 
 
-def to_datacite_xml(value: DataCite, version: str) -> str:
-    _schema_path(version)
+def to_datacite_xml(value: DataCite, version: DataCiteVersion) -> str:
+    schema_url = _schema_url(version)
     if value.doi is None:
         raise ConversionError("DataCite XML requires a DOI identifier")
     unsupported = [
@@ -147,10 +148,10 @@ def to_datacite_xml(value: DataCite, version: str) -> str:
             "DataCite XML serialization does not yet support: " + ", ".join(unsupported)
         )
 
-    schema_url = f"https://schema.datacite.org/meta/kernel-{version}/metadata.xsd"
+    # lxml accepts None as the prefix for the default namespace.
     root = etree.Element(
         f"{{{DATACITE_NAMESPACE}}}resource",
-        nsmap={None: DATACITE_NAMESPACE, "xsi": XSI_NAMESPACE},
+        nsmap={None: DATACITE_NAMESPACE, "xsi": XSI_NAMESPACE},  # type: ignore[dict-item]
     )
     root.set(
         f"{{{XSI_NAMESPACE}}}schemaLocation",
@@ -202,71 +203,71 @@ def to_datacite_xml(value: DataCite, version: str) -> str:
 
     if value.dates:
         dates = _element(root, "dates")
-        for item in value.dates:
+        for date in value.dates:
             _element(
                 dates,
                 "date",
-                item.date,
+                date.date,
                 _attributes(
-                    dateType=item.dateType, dateInformation=item.dateInformation
+                    dateType=date.dateType, dateInformation=date.dateInformation
                 ),
             )
     if value.language is not None:
         _element(root, "language", value.language)
     if value.alternateIdentifiers:
         identifiers = _element(root, "alternateIdentifiers")
-        for item in value.alternateIdentifiers:
+        for alternate in value.alternateIdentifiers:
             _element(
                 identifiers,
                 "alternateIdentifier",
-                item.alternateIdentifier,
+                alternate.alternateIdentifier,
                 _attributes(
-                    alternateIdentifierType=item.alternateIdentifierType,
+                    alternateIdentifierType=alternate.alternateIdentifierType,
                 ),
             )
     if value.relatedIdentifiers:
         identifiers = _element(root, "relatedIdentifiers")
-        for item in value.relatedIdentifiers:
+        for related in value.relatedIdentifiers:
             _element(
                 identifiers,
                 "relatedIdentifier",
-                item.relatedIdentifier,
+                related.relatedIdentifier,
                 _attributes(
-                    relatedIdentifierType=item.relatedIdentifierType,
-                    relationType=item.relationType,
-                    relatedMetadataScheme=item.relatedMetadataScheme,
-                    schemeURI=item.schemeUri,
-                    schemeType=item.schemeType,
-                    resourceTypeGeneral=item.resourceTypeGeneral,
+                    relatedIdentifierType=related.relatedIdentifierType,
+                    relationType=related.relationType,
+                    relatedMetadataScheme=related.relatedMetadataScheme,
+                    schemeURI=related.schemeUri,
+                    schemeType=related.schemeType,
+                    resourceTypeGeneral=related.resourceTypeGeneral,
                 ),
             )
     if value.sizes:
         sizes = _element(root, "sizes")
-        for item in value.sizes:
-            _element(sizes, "size", item)
+        for size in value.sizes:
+            _element(sizes, "size", size)
     if value.formats:
         formats = _element(root, "formats")
-        for item in value.formats:
-            _element(formats, "format", item)
+        for format_name in value.formats:
+            _element(formats, "format", format_name)
     if value.version is not None:
         _element(root, "version", value.version)
     if value.rightsList:
         rights = _element(root, "rightsList")
-        for item in value.rightsList:
+        for right in value.rightsList:
             attributes = _attributes(
-                rightsURI=item.rightsUri,
-                rightsIdentifier=item.rightsIdentifier,
-                rightsIdentifierScheme=item.rightsIdentifierScheme,
-                schemeURI=item.schemeUri,
+                rightsURI=right.rightsUri,
+                rightsIdentifier=right.rightsIdentifier,
+                rightsIdentifierScheme=right.rightsIdentifierScheme,
+                schemeURI=right.schemeUri,
             )
-            _language(attributes, item.lang)
-            _element(rights, "rights", item.rights, attributes)
+            _language(attributes, right.lang)
+            _element(rights, "rights", right.rights, attributes)
     if value.descriptions:
         descriptions = _element(root, "descriptions")
-        for item in value.descriptions:
-            attributes = _attributes(descriptionType=item.descriptionType)
-            _language(attributes, item.lang)
-            _element(descriptions, "description", item.description, attributes)
+        for description in value.descriptions:
+            attributes = _attributes(descriptionType=description.descriptionType)
+            _language(attributes, description.lang)
+            _element(descriptions, "description", description.description, attributes)
 
     document = etree.tostring(
         root, encoding="UTF-8", xml_declaration=True, pretty_print=True
@@ -280,7 +281,6 @@ def to_datacite_xml(value: DataCite, version: str) -> str:
 
 __all__ = [
     "DATACITE_NAMESPACE",
-    "SUPPORTED_XML_VERSIONS",
     "to_datacite_xml",
     "validate_datacite_xml",
 ]

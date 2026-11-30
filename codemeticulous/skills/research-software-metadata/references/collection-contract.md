@@ -27,16 +27,21 @@ populated fields marked missing, and populated canonical values without
 selected provenance.
 
 ```python
-from codemeticulous import collection_json_schema, convert, validate_collection
+from codemeticulous import (
+    CodeMetaJson,
+    SourceFormat,
+    collection_json_schema,
+    convert,
+    validate_collection,
+)
 
 schema = collection_json_schema()
 collected = validate_collection(provider_output)
 
 result = convert(
-    "collected-software-metadata",
-    target,
+    SourceFormat.COLLECTED_SOFTWARE_METADATA,
+    CodeMetaJson(),
     collected,
-    target_version=version,
 )
 ```
 

@@ -19,6 +19,7 @@ from codemeticulous.datacite.models import (
     ResourceTypeGeneral,
 )
 from codemeticulous.datacite.xml import to_datacite_xml
+from codemeticulous.formats import DataCiteVersion
 from codemeticulous.models import (
     Affiliation,
     Agent,
@@ -312,7 +313,7 @@ def test_software_url_maps_to_datacite_xml_alternate_identifier() -> None:
         (item.alternateIdentifier, item.alternateIdentifierType)
         for item in result.value.alternateIdentifiers
     ] == [("https://example.org/tool", "URL")]
-    document = to_datacite_xml(result.value, "4.6")
+    document = to_datacite_xml(result.value, DataCiteVersion.V4_6)
     assert (
         '<alternateIdentifier alternateIdentifierType="URL">'
         "https://example.org/tool</alternateIdentifier>"
@@ -320,7 +321,7 @@ def test_software_url_maps_to_datacite_xml_alternate_identifier() -> None:
     with pytest.raises(ConversionError, match="does not yet support: url"):
         to_datacite_xml(
             result.value.model_copy(update={"url": "https://example.org/tool"}),
-            "4.6",
+            DataCiteVersion.V4_6,
         )
 
 
