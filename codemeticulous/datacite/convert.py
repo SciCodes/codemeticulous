@@ -377,8 +377,7 @@ def _software_metadata_to_datacite(
     )
     doi = identifiers[doi_index].value if doi_index is not None else None
     primary_doi_key = doi_comparison_key(doi) if doi is not None else None
-    doi_prefix = doi.split("/", 1)[0] if doi and "/" in doi else None
-    doi_suffix = doi.split("/", 1)[1] if doi and "/" in doi else None
+    doi_prefix, doi_suffix = doi.split("/", 1) if doi is not None else (None, None)
     alternate_identifiers = []
     for index, identifier in enumerate(identifiers):
         if index == doi_index:

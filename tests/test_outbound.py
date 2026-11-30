@@ -432,12 +432,13 @@ def test_doi_resolvers_normalize_and_invalid_doi_is_indexed() -> None:
             publisher=Agent(kind="organization", name="Press"),
             publication_year=2024,
             identifiers=[
-                Identifier(value="https://doi.org/10.1234/tool", scheme="DOI")
+                Identifier(value="https://doi.org/10.1234/tool/release", scheme="DOI")
             ],
         )
     )
-    assert normalized.value.doi == "10.1234/tool"
+    assert normalized.value.doi == "10.1234/tool/release"
     assert normalized.value.prefix == "10.1234"
+    assert normalized.value.suffix == "tool/release"
 
     with pytest.raises(ConversionError, match=r"identifiers\[0\]"):
         software_metadata_to_datacite(
