@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from contextlib import ExitStack
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
+from tempfile import mkdtemp
 
 SKILL_NAMES = ("research-software-metadata",)
 
@@ -35,9 +37,8 @@ def _copy_resource_tree(source: Traversable, destination: Path) -> None:
         if child.is_dir():
             _copy_resource_tree(child, target)
         else:
-            with child.open("rb") as source_file:
-                with target.open("wb") as target_file:
-                    shutil.copyfileobj(source_file, target_file)
+            with child.open("rb") as source_file, target.open("wb") as target_file:
+                shutil.copyfileobj(source_file, target_file)
 
 
 def git_repository_root(start: Path | None = None) -> Path:
@@ -52,12 +53,35 @@ def git_repository_root(start: Path | None = None) -> Path:
             capture_output=True,
             text=True,
         )
-    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+    except FileNotFoundError as exc:
+        raise ValueError("Git is required to install a bundled skill") from exc
+    except subprocess.CalledProcessError as exc:
         raise ValueError(
             "Skill installation must be run from inside a Git repository"
         ) from exc
 
     return Path(result.stdout.strip()).resolve()
+
+
+def _check_destination(project: Path, destination: Path, force: bool) -> Path:
+    if destination.is_symlink():
+        raise ValueError(f"Skill destination must not be a symlink: {destination}")
+    try:
+        resolved = destination.resolve()
+    except RuntimeError as exc:
+        raise ValueError(f"Cannot resolve skill destination: {destination}") from exc
+    if not resolved.is_relative_to(project):
+        raise ValueError(
+            f"Skill destination is outside the Git repository: {destination}"
+        )
+    if destination.exists():
+        if not force:
+            raise FileExistsError(
+                f"{destination} already exists; use --force to replace it"
+            )
+        if not destination.is_dir():
+            raise ValueError(f"Skill destination must be a directory: {destination}")
+    return resolved
 
 
 def install_skill(
@@ -68,24 +92,39 @@ def install_skill(
     if agent not in AGENT_DIRECTORIES:
         raise ValueError(f"Unsupported coding agent: {agent}")
 
-    bundled_skill(name)
+    source = bundled_skill(name)
     project = git_repository_root()
-    installed: list[Path] = []
-
-    # Deduplicate locations because Codex and Copilot share .agents/skills.
-    directories = tuple(dict.fromkeys(AGENT_DIRECTORIES[agent]))
-
-    for relative_directory in directories:
+    destinations: dict[Path, Path] = {}
+    for relative_directory in AGENT_DIRECTORIES[agent]:
         destination = project / relative_directory / name
+        resolved = _check_destination(project, destination, force)
+        destinations.setdefault(resolved, destination)
 
-        if destination.exists():
-            if not force:
-                raise FileExistsError(
-                    f"{destination} already exists; use --force to replace it"
-                )
-            shutil.rmtree(destination)
+    staged: list[tuple[Path, Path]] = []
+    completed = False
+    try:
+        for destination in destinations:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(mkdtemp(prefix=f".{name}-", dir=destination.parent))
+            staged.append((destination, staging))
+            _copy_resource_tree(source, staging / "new")
 
-        _copy_resource_tree(bundled_skill(name), destination)
-        installed.append(destination)
+        with ExitStack() as rollback:
+            for destination, staging in staged:
+                _check_destination(project, destination, force)
+                previous = staging / "previous"
+                if destination.exists():
+                    destination.rename(previous)
+                    rollback.callback(previous.rename, destination)
+                prepared = staging / "new"
+                prepared.rename(destination)
+                rollback.callback(destination.rename, prepared)
+            rollback.pop_all()
+        completed = True
+    finally:
+        for _, staging in staged:
+            # Keep the backup available if restoring it failed.
+            if completed or not (staging / "previous").exists():
+                shutil.rmtree(staging, ignore_errors=True)
 
-    return installed
+    return list(destinations.values())

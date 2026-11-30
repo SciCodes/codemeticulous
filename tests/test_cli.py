@@ -373,3 +373,66 @@ def test_skill_install_requires_git_repository(tmp_path: Path, monkeypatch) -> N
 
     assert result.exit_code != 0
     assert "must be run from inside a Git repository" in result.output
+
+
+def test_skill_install_checks_all_destinations_before_writing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    (repository / ".claude/skills/research-software-metadata").mkdir(parents=True)
+    monkeypatch.chdir(repository)
+
+    result = CliRunner().invoke(
+        cli, ["skill", "install", "research-software-metadata", "--agent", "all"]
+    )
+
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert not (repository / ".agents").exists()
+
+
+def test_skill_install_rejects_a_destination_outside_the_repository(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repository / ".agents").symlink_to(outside, target_is_directory=True)
+    monkeypatch.chdir(repository)
+
+    result = CliRunner().invoke(
+        cli, ["skill", "install", "research-software-metadata", "--force"]
+    )
+
+    assert result.exit_code == 1
+    assert "outside the Git repository" in result.output
+    assert list(outside.iterdir()) == []
+
+
+def test_skill_install_restores_previous_copies_if_replacement_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    args = ["skill", "install", "research-software-metadata", "--agent", "all"]
+    runner = CliRunner()
+    assert runner.invoke(cli, args).exit_code == 0
+    for directory in (".agents", ".claude"):
+        path = repository / directory / "skills/research-software-metadata/SKILL.md"
+        path.write_text(directory, encoding="utf-8")
+
+    rename = Path.rename
+
+    def fail_claude_replacement(source: Path, target: Path) -> Path:
+        if source.name == "new" and target.parent.parent.name == ".claude":
+            raise OSError("replacement failed")
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", fail_claude_replacement)
+    result = runner.invoke(cli, [*args, "--force"])
+
+    assert result.exit_code == 1
+    assert "replacement failed" in result.output
+    for directory in (".agents", ".claude"):
+        path = repository / directory / "skills/research-software-metadata/SKILL.md"
+        assert path.read_text(encoding="utf-8") == directory

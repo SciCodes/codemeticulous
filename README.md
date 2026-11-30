@@ -139,7 +139,8 @@ and report conflicts or missing data without fabrication. CodeMeta JSON,
 Citation File Format, and DataCite XML are the initial adapters rather than the
 boundary of the skill.
 
-Install the skill by running the command from anywhere inside the project with codemeticulous installed:
+Run the install command from anywhere inside a Git checkout with Git and
+Codemeticulous available:
 
 ```bash
 uv run codemeticulous skill install research-software-metadata
