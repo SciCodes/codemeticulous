@@ -112,6 +112,15 @@ def test_collection_rejects_selected_value_that_differs_from_metadata() -> None:
         )
 
 
+def test_collection_does_not_accept_boolean_evidence_for_a_number() -> None:
+    with pytest.raises(ValidationError, match="does not match SoftwareMetadata"):
+        CollectedSoftwareMetadata(
+            metadata=SoftwareMetadata(title="Tool", publication_year=1),
+            sources=(SOURCE,),
+            fields=(_retrieved("title", "Tool"), _retrieved("publication_year", True)),
+        )
+
+
 def test_collection_requires_provenance_for_populated_fields() -> None:
     with pytest.raises(ValidationError, match="version"):
         CollectedSoftwareMetadata(

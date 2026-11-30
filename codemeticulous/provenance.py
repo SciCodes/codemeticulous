@@ -27,6 +27,10 @@ _INDEX = re.compile(r"\[(\d+)\]")
 _MISSING = object()
 
 
+def _json_key(value: JsonValue) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
 class _CollectionModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -96,21 +100,17 @@ class FieldCollection(_CollectionModel):
             if self.selected_evidence is None:
                 raise ValueError(f"{self.status} fields require selected evidence")
 
-        if self.status == "retrieved":
-            selected = self.evidence[self.selected_evidence]  # type: ignore[index]
-            if selected.acquisition != "retrieved":
-                raise ValueError("retrieved fields must select retrieved evidence")
-
-        if self.status == "inferred":
-            selected = self.evidence[self.selected_evidence]  # type: ignore[index]
-            if selected.acquisition != "inferred":
-                raise ValueError("inferred fields must select inferred evidence")
+        if self.selected_evidence is not None and self.status in {
+            "retrieved",
+            "inferred",
+        }:
+            if self.evidence[self.selected_evidence].acquisition != self.status:
+                raise ValueError(
+                    f"{self.status} fields must select {self.status} evidence"
+                )
 
         if self.status == "conflicting":
-            distinct_values = {
-                json.dumps(item.value, sort_keys=True, separators=(",", ":"))
-                for item in self.evidence
-            }
+            distinct_values = {_json_key(item.value) for item in self.evidence}
             if len(distinct_values) < 2:
                 raise ValueError("conflicting fields require distinct candidate values")
             if not (self.authority_rule and self.authority_rule.strip()):
@@ -175,7 +175,7 @@ class CollectedSoftwareMetadata(_CollectionModel):
                     f"selected field {field.path} does not exist in SoftwareMetadata"
                 )
             selected_value = field.evidence[field.selected_evidence].value
-            if selected_value != canonical_value:
+            if _json_key(selected_value) != _json_key(canonical_value):
                 raise ValueError(
                     f"selected evidence for {field.path} does not match SoftwareMetadata"
                 )

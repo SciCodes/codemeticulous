@@ -35,6 +35,14 @@ def test_doi_urls_are_typed_when_read_from_codemeta_identifiers() -> None:
     ]
 
 
+def test_url_like_identifier_that_is_not_a_doi_survives_conversion() -> None:
+    result = codemeta_to_software_metadata(
+        CodeMetaV3(name="Tool", identifier="https://[")
+    )
+
+    assert result.value.identifiers == [Identifier(value="https://[")]
+
+
 def test_codemeta_to_software_metadata_maps_semantic_values() -> None:
     source = CodeMetaV3.model_validate(
         {

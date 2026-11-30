@@ -3,6 +3,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from pydantic_codemeta import CodeMetaV3
 
 from codemeticulous import convert as public_convert
@@ -45,6 +46,11 @@ CODEMETA = {
     "keywords": ["research software"],
     "license": "https://spdx.org/licenses/MIT",
 }
+
+
+def test_serialize_checks_the_software_metadata_model() -> None:
+    with pytest.raises(ValidationError, match="title"):
+        serialize(RegisteredCodeMetaV3(name="Tool"), "software-metadata", "1")
 
 
 def test_standard_registry_uses_implemented_adapters() -> None:

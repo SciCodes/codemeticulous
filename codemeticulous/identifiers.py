@@ -12,7 +12,10 @@ def normalize_doi(value: str) -> str | None:
     if candidate.lower().startswith("doi:"):
         candidate = candidate[4:]
     else:
-        parsed = urlsplit(candidate)
+        try:
+            parsed = urlsplit(candidate)
+        except ValueError:
+            return None
         if parsed.scheme in {"http", "https"}:
             if parsed.netloc.lower() not in {"doi.org", "dx.doi.org"}:
                 return None

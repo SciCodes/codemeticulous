@@ -9,6 +9,7 @@ from codemeticulous.conversion import ConversionError
 from codemeticulous.datacite.models import DataCite
 from codemeticulous.datacite.xml import to_datacite_xml
 from codemeticulous.formats import require_version
+from codemeticulous.models import SoftwareMetadata
 
 
 def serialize(value: BaseModel, format_name: str, version: str) -> str:
@@ -26,7 +27,8 @@ def serialize(value: BaseModel, format_name: str, version: str) -> str:
         model = DataCite.model_validate(value, from_attributes=True)
         return to_datacite_xml(model, version)
     if normalized == "software-metadata":
-        return value.model_dump_json(exclude_none=True, indent=2)
+        model = SoftwareMetadata.model_validate(value, from_attributes=True)
+        return model.model_dump_json(exclude_none=True, indent=2)
     raise ConversionError(f"Unsupported format: {format_name}")
 
 
