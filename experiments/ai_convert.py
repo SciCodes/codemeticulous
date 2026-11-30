@@ -1,3 +1,5 @@
+"""Checkout-only experiment. Running it requires LiteLLM."""
+
 from pydantic import BaseModel, ValidationError
 from codemeticulous.standards import STANDARDS
 import litellm
