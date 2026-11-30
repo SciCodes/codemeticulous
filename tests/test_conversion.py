@@ -144,6 +144,20 @@ def test_warns_about_distinct_codemeta_dois(
     assert has_warning is warns
 
 
+def test_datacite_omits_an_alternate_matching_the_primary_doi() -> None:
+    target = DataCiteXml(DataCiteVersion.V4_6)
+    result = convert(
+        SourceFormat.CODEMETA,
+        target,
+        {**CODEMETA, "identifier": "doi:10.1234/EXAMPLE"},
+    )
+
+    assert result.value.doi == "10.1234/example"
+    assert result.value.alternateIdentifiers is None
+    assert all("additional DOI demoted" not in issue.message for issue in result.issues)
+    assert "<alternateIdentifiers>" not in serialize(result.value, target)
+
+
 @pytest.mark.parametrize("version", list(DataCiteVersion))
 def test_datacite_xml_serializes_and_validates_against_xsd(
     version: DataCiteVersion,

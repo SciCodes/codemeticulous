@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from string import ascii_lowercase, ascii_uppercase
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -17,7 +16,7 @@ from pydantic_codemeta import (
 
 from codemeticulous.codemeta.models import CodeMetaV3
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
-from codemeticulous.identifiers import normalize_doi
+from codemeticulous.identifiers import doi_comparison_key, normalize_doi
 from codemeticulous.models import (
     Agent,
     Affiliation,
@@ -27,9 +26,6 @@ from codemeticulous.models import (
     RelatedResource,
     SoftwareMetadata,
 )
-
-# DOI equivalence folds only ASCII letters.
-_DOI_CASE_TRANSLATION = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 RELATIONS = {
     "citation": "cites",
@@ -404,10 +400,10 @@ def codemeta_to_software_metadata(
     )
     if data.id:
         node_id = _identifier(data.id) or Identifier(value=data.id)
-        node_doi_key = node_id.value.translate(_DOI_CASE_TRANSLATION)
+        node_doi_key = doi_comparison_key(node_id.value)
         if node_id.scheme == "DOI" and any(
             (doi := normalize_doi(item.value)) is not None
-            and doi.translate(_DOI_CASE_TRANSLATION) != node_doi_key
+            and doi_comparison_key(doi) != node_doi_key
             for item in metadata.identifiers
             if (item.scheme or "").lower() == "doi"
         ):

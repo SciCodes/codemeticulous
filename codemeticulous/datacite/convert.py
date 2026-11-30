@@ -6,7 +6,6 @@ from typing import Any
 from pydantic import AnyUrl, TypeAdapter, ValidationError
 
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
-from codemeticulous.identifiers import normalize_doi
 from codemeticulous.datacite.models import (
     AffiliationItem,
     Contributor,
@@ -29,6 +28,7 @@ from codemeticulous.datacite.models import (
     NameType,
     ResourceTypeGeneral,
 )
+from codemeticulous.identifiers import doi_comparison_key, normalize_doi
 from codemeticulous.models import (
     Agent,
     Contribution,
@@ -376,6 +376,7 @@ def _software_metadata_to_datacite(
         None,
     )
     doi = identifiers[doi_index].value if doi_index is not None else None
+    primary_doi_key = doi_comparison_key(doi) if doi is not None else None
     doi_prefix = doi.split("/", 1)[0] if doi and "/" in doi else None
     doi_suffix = doi.split("/", 1)[1] if doi and "/" in doi else None
     alternate_identifiers = []
@@ -383,6 +384,8 @@ def _software_metadata_to_datacite(
         if index == doi_index:
             continue
         if (identifier.scheme or "").lower() == "doi":
+            if doi_comparison_key(identifier.value) == primary_doi_key:
+                continue
             issues.append(
                 _issue(
                     f"identifiers[{index}]",
