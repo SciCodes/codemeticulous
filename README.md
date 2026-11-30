@@ -27,6 +27,21 @@ For development, install with [uv](https://docs.astral.sh/uv/):
 uv sync --group dev
 ```
 
+## Run with Docker
+
+Published releases also provide a CLI image for Linux AMD64 and ARM64.
+To validate a repository from its root directory:
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD:/work:ro" ghcr.io/scicodes/codemeticulous:0.1.0 \
+  validate --format codemeta --discover . --summary
+```
+
+Use paths relative to `/work` for inputs and community schemas. For a
+conversion that writes to the mounted checkout, omit `:ro`. To build the
+image from a local checkout, run `docker build -t codemeticulous:local .`.
+
 ## Python API
 
 ```python

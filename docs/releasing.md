@@ -1,7 +1,8 @@
 # Releasing Codemeticulous
 
-Codemeticulous releases contain a wheel and a source distribution. The release
-workflow publishes both files to PyPI from a stable GitHub Release in
+Codemeticulous releases contain a wheel and a source distribution. The
+release workflow publishes both distributions to PyPI and a CLI image to
+GitHub Container Registry from a stable GitHub Release in
 `SciCodes/codemeticulous`.
 
 ## Prepare and verify
@@ -58,6 +59,14 @@ project's Publishing settings if the project already exists.
 2. Publish a GitHub Release for the tag. The workflow checks the tag and
    release metadata, tests and builds the distributions, and transfers those
    exact files to the PyPI job. The production job uses GitHub OIDC through the
-   `pypi` environment. GitHub prereleases run the package build only.
+   `pypi` environment. The independent container job builds and smoke-tests
+   the CLI image for Linux AMD64 and ARM64 before pushing it with the workflow
+   token. GitHub prereleases run the package build only.
 3. Check that PyPI lists both distributions and run `codemeticulous --help`
-   from a fresh installation.
+   from a fresh installation. After the first container push, set the GHCR
+   package visibility to public for anonymous pulls. Verify the versioned image
+   with `docker run --rm ghcr.io/scicodes/codemeticulous:0.1.0 --help`, substituting
+   the release version as needed.
+
+GHCR publishes the exact version tag, a major-minor tag, and `latest` for
+stable releases. Use the exact version tag when repeatable CLI behavior matters.
