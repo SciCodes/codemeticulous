@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from click.testing import CliRunner
 
@@ -22,6 +23,8 @@ def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
                 "codemeta",
                 "--to",
                 "software-metadata",
+                "--version",
+                "1",
                 "input.json",
             ],
         )
@@ -32,16 +35,124 @@ def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
     assert "author[0]:" not in result.stdout
 
 
+def test_cli_requires_explicit_opt_out_for_unprovenanced_input() -> None:
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        with open("input.json", "w", encoding="utf-8") as file:
+            json.dump({"title": "Tool"}, file)
+
+        result = runner.invoke(
+            cli,
+            [
+                "convert",
+                "--from",
+                "software-metadata",
+                "--to",
+                "software-metadata",
+                "--version",
+                "1",
+                "input.json",
+            ],
+        )
+
+    assert result.exit_code != 0
+    assert "requires --allow-unprovenanced" in result.stderr
+
+
+def test_cli_accepts_canonical_software_metadata_input() -> None:
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        with open("input.json", "w", encoding="utf-8") as file:
+            json.dump({"title": "Tool"}, file)
+
+        result = runner.invoke(
+            cli,
+            [
+                "convert",
+                "--from",
+                "software-metadata",
+                "--to",
+                "software-metadata",
+                "--version",
+                "1",
+                "--allow-unprovenanced",
+                "input.json",
+            ],
+        )
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["title"] == "Tool"
+
+
+def test_cli_accepts_bom_encoded_structured_collection_input() -> None:
+    runner = CliRunner()
+    collection = {
+        "metadata": {"title": "Tool"},
+        "sources": [
+            {
+                "id": "page",
+                "uri": "https://example.org/tool",
+                "kind": "project-page",
+                "retrieved_at": "2026-10-19T00:00:00Z",
+            }
+        ],
+        "fields": [
+            {
+                "path": "title",
+                "status": "retrieved",
+                "evidence": [
+                    {
+                        "source_id": "page",
+                        "value": "Tool",
+                        "acquisition": "retrieved",
+                    }
+                ],
+                "selected_evidence": 0,
+            }
+        ],
+    }
+    with runner.isolated_filesystem():
+        with open("collection.json", "w", encoding="utf-8-sig") as file:
+            json.dump(collection, file)
+
+        result = runner.invoke(
+            cli,
+            [
+                "convert",
+                "--from",
+                "collected-software-metadata",
+                "--to",
+                "software-metadata",
+                "--version",
+                "1",
+                "collection.json",
+            ],
+        )
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["title"] == "Tool"
+
+
 def test_cli_validate_is_independent_of_conversion_targets() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():
         with open("input.json", "w", encoding="utf-8") as file:
             json.dump({"@type": "SoftwareSourceCode", "name": "Tool"}, file)
 
-        result = runner.invoke(cli, ["validate", "--format", "codemeta", "input.json"])
+        result = runner.invoke(
+            cli,
+            [
+                "validate",
+                "--format",
+                "codemeta",
+                "--version",
+                "3.0",
+                "input.json",
+            ],
+        )
 
     assert result.exit_code == 0
-    assert "is a valid codemeta file" in result.stdout
+    assert "is valid codemeta 3.0 metadata" in result.stdout
 
 
 def test_cli_convert_failure_is_nonzero() -> None:
@@ -58,6 +169,8 @@ def test_cli_convert_failure_is_nonzero() -> None:
                 "codemeta",
                 "--to",
                 "software-metadata",
+                "--version",
+                "1",
                 "input.json",
             ],
         )
@@ -66,13 +179,109 @@ def test_cli_convert_failure_is_nonzero() -> None:
     assert "Error during conversion" in result.stderr
 
 
+def test_cli_reports_conversion_issues_before_serialization_failure() -> None:
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        with open("input.json", "w", encoding="utf-8") as file:
+            json.dump(
+                {
+                    "@type": "SoftwareSourceCode",
+                    "name": "Tool",
+                    "author": {"@type": "Person", "name": "Ada Lovelace"},
+                    "publisher": {"@type": "Organization", "name": "Archive"},
+                    "datePublished": "2024-01-01",
+                    "downloadUrl": "https://example.org/download",
+                },
+                file,
+            )
+
+        result = runner.invoke(
+            cli,
+            [
+                "convert",
+                "--from",
+                "codemeta",
+                "--to",
+                "datacite.xml",
+                "--version",
+                "4.6",
+                "input.json",
+            ],
+        )
+
+    assert result.exit_code != 0
+    assert "download_url: download URL is unsupported by DataCite" in result.stderr
+    assert "DataCite XML requires a DOI identifier" in result.stderr
+
+
 def test_cli_validation_failure_is_nonzero() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():
         with open("input.json", "w", encoding="utf-8") as file:
             json.dump({"@type": "SoftwareSourceCode"}, file)
 
-        result = runner.invoke(cli, ["validate", "--format", "codemeta", "input.json"])
+        result = runner.invoke(
+            cli,
+            [
+                "validate",
+                "--format",
+                "codemeta",
+                "--version",
+                "3.0",
+                "input.json",
+            ],
+        )
 
     assert result.exit_code != 0
     assert "Failed to validate" in result.stderr
+    assert "Missing required field 'name'" in result.stderr
+
+
+def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
+    source = tmp_path / "codemeta.json"
+    output = tmp_path / "datacite.xml"
+    source.write_text(
+        json.dumps(
+            {
+                "name": "Tool",
+                "identifier": "https://doi.org/10.1234/tool",
+                "author": {"@type": "Person", "name": "Ada"},
+                "publisher": {"@type": "Organization", "name": "Press"},
+                "datePublished": "2024-01-01",
+            }
+        ),
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    for version in ("4.5", "4.6"):
+        converted = runner.invoke(
+            cli,
+            [
+                "convert",
+                "-f",
+                "codemeta",
+                "-t",
+                "datacite.xml",
+                "--version",
+                version,
+                "-o",
+                str(output),
+                str(source),
+            ],
+        )
+        assert converted.exit_code == 0, converted.output
+        validated = runner.invoke(
+            cli,
+            [
+                "validate",
+                "-f",
+                "datacite.xml",
+                "--version",
+                version,
+                "--report",
+                "jsonl",
+                str(output),
+            ],
+        )
+        assert validated.exit_code == 0, validated.output
+        assert json.loads(validated.stdout)["result"] == "pass"

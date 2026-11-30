@@ -222,6 +222,8 @@ def test_nested_target_validation_is_conversion_error() -> None:
         software_metadata_to_cff(
             SoftwareMetadata(
                 title="Demo",
-                creators=[Agent(kind="person", name="A", email="not-an-email")],
+                creators=[
+                    Agent.model_construct(kind="person", name="A", email="not-an-email")
+                ],
             )
         )

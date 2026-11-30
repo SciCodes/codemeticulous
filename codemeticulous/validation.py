@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Never, NotRequired, TypedDict
 
+import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import BaseModel, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema
+
+from codemeticulous.convert import VALIDATION_MODELS
+from codemeticulous.datacite.xml import validate_datacite_xml
+from codemeticulous.formats import require_version
+from codemeticulous.models import SoftwareMetadata
 
 if TYPE_CHECKING:
     from referencing._core import Resolver
@@ -32,7 +38,7 @@ def _reject_json_constant(value: str) -> Never:
 
 
 def load_json(path: Path) -> object:
-    with path.open(encoding="utf-8") as file:
+    with path.open(encoding="utf-8-sig") as file:
         return json.load(file, parse_constant=_reject_json_constant)
 
 
@@ -131,3 +137,38 @@ def model_findings(model: type[BaseModel], data: object) -> list[Finding]:
             )
         return findings
     return []
+
+
+def validate_document(
+    document: str | bytes | Mapping[str, Any], format_name: str, version: str
+) -> None:
+    normalized = require_version(format_name, version)
+    if normalized == "datacite":
+        if isinstance(document, Mapping):
+            raise ValueError("DataCite validation expects an XML document")
+        validate_datacite_xml(document, version)
+        return
+
+    try:
+        if isinstance(document, Mapping):
+            data = dict(document)
+        elif normalized == "cff":
+            data = yaml.safe_load(document)
+        else:
+            data = json.loads(document, parse_constant=_reject_json_constant)
+        model = (
+            SoftwareMetadata
+            if normalized == "software-metadata"
+            else VALIDATION_MODELS[normalized]
+        )
+        model.model_validate(data)
+    except (json.JSONDecodeError, yaml.YAMLError, ValidationError, TypeError) as exc:
+        raise ValueError(f"Invalid {format_name} {version} document: {exc}") from exc
+
+
+def validate_file(path: str | Path, format_name: str, version: str) -> None:
+    try:
+        document = Path(path).read_bytes()
+    except OSError as exc:
+        raise ValueError(f"Failed to load file: {path}. {exc}") from exc
+    validate_document(document, format_name, version)

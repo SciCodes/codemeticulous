@@ -19,13 +19,30 @@ from codemeticulous.convert import (
     convert as convert_metadata,
 )
 from codemeticulous.conversion import ConversionError
+from codemeticulous.formats import (
+    FORMAT_ALIASES,
+    SUPPORTED_VERSIONS,
+    normalize_format,
+    require_version,
+)
+from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
     Finding,
     load_json,
     load_profile,
     model_findings,
     schema_finding,
+    validate_document,
 )
+from codemeticulous.models import SoftwareMetadata
+
+SOURCE_FORMATS = (
+    "collected-software-metadata",
+    "software-metadata",
+    "codemeta",
+    "codemeta.json",
+)
+VALIDATION_FORMATS = tuple(SUPPORTED_VERSIONS) + tuple(FORMAT_ALIASES)
 
 
 @click.group()
@@ -35,31 +52,65 @@ def cli() -> None:
 
 @cli.command(name="convert")
 @click.option(
-    "-f", "--from", "source_format", type=click.Choice(("codemeta",)), required=True
+    "-f", "--from", "source_format", type=click.Choice(SOURCE_FORMATS), required=True
 )
 @click.option("-t", "--to", "target_format", type=click.Choice(TARGETS), required=True)
+@click.option("--version", help="Exact target schema version.")
 @click.option("-o", "--output", "output_file", type=click.File("w"), default=None)
 @click.option("-v", "--verbose", is_flag=True, default=False)
-@click.argument("input_file", type=click.Path(exists=True))
+@click.option(
+    "--allow-unprovenanced",
+    is_flag=True,
+    default=False,
+    help="Allow direct SoftwareMetadata input without collection provenance.",
+)
+@click.argument("input_file", type=click.Path(exists=True, dir_okay=False))
 def convert_command(
-    source_format: str, target_format: str, input_file, output_file, verbose: bool
+    source_format: str,
+    target_format: str,
+    version: str | None,
+    input_file: str,
+    output_file,
+    verbose: bool,
+    allow_unprovenanced: bool,
 ) -> None:
+    """Convert INPUT_FILE to an explicitly versioned target."""
+
+    legacy = (
+        version is None
+        and source_format == "codemeta"
+        and target_format in ("software-metadata", "codemeta", "cff", "datacite")
+    )
+    if version is None:
+        if not legacy:
+            raise click.UsageError("--version is required for this conversion.")
+        version = SUPPORTED_VERSIONS[target_format][-1]
+
     try:
+        if source_format == "software-metadata" and not allow_unprovenanced:
+            raise ConversionError(
+                "Direct software-metadata input requires --allow-unprovenanced; "
+                "agent workflows must use collected-software-metadata"
+            )
         input_data = load_file_autodetect(input_file)
-        result = convert_metadata(source_format, target_format, input_data)
+        result = convert_metadata(
+            source_format,
+            target_format,
+            input_data,
+            target_version=version,
+        )
+        for issue in result.issues:
+            click.echo(f"{issue.path}: {issue.message}", err=True)
+        output_data = (
+            dump_data(result.value, target_format)
+            if legacy
+            else serialize(result.value, target_format, version)
+        )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         if verbose:
             traceback.print_exc()
         raise click.ClickException(f"Error during conversion: {exc}") from exc
 
-    for issue in result.issues:
-        click.echo(f"{issue.path}: {issue.message}", err=True)
-    try:
-        output_data = dump_data(result.value, target_format)
-    except (ConversionError, ValueError) as exc:
-        if verbose:
-            traceback.print_exc()
-        raise click.ClickException(f"Error during serialization: {exc}") from exc
     if output_file:
         output_file.write(output_data)
     else:
@@ -71,9 +122,10 @@ def convert_command(
     "-f",
     "--format",
     "format_name",
-    type=click.Choice(tuple(VALIDATION_MODELS)),
+    type=click.Choice(VALIDATION_FORMATS),
     required=True,
 )
+@click.option("--version", help="Exact schema version. Required for DataCite XML.")
 @click.option("-v", "--verbose", is_flag=True, default=False)
 @click.option(
     "--schema",
@@ -111,6 +163,7 @@ def convert_command(
 def validate(
     format_name: str,
     input_files: tuple[str, ...],
+    version: str | None,
     verbose: bool,
     schema_path: Path | None,
     check_input_model: bool,
@@ -122,7 +175,18 @@ def validate(
     """Validate one or more metadata files."""
     if not input_files and not roots:
         raise click.UsageError("Provide an input file or --discover ROOT.")
-    if roots and format_name != "codemeta":
+    if format_name == "datacite.xml" and version is None:
+        raise click.UsageError("--version is required for DataCite XML validation.")
+    try:
+        normalized = (
+            require_version(format_name, version)
+            if version
+            else normalize_format(format_name)
+        )
+    except ConversionError as exc:
+        raise click.UsageError(str(exc)) from exc
+    xml_version = version if normalized == "datacite" else None
+    if roots and normalized != "codemeta":
         raise click.UsageError("--discover requires --format codemeta.")
     if excludes and not roots:
         raise click.UsageError("--exclude requires --discover.")
@@ -130,7 +194,7 @@ def validate(
     profile_name = None
     validator = None
     if schema_path is not None:
-        if format_name != "codemeta":
+        if normalized != "codemeta":
             raise click.UsageError("--schema requires --format codemeta.")
         try:
             profile_name, validator = load_profile(schema_path)
@@ -139,11 +203,13 @@ def validate(
             raise click.UsageError(f"Invalid schema {schema_path}: {message}") from exc
 
     totals = CollectionSummary()
-    model = (
-        VALIDATION_MODELS[format_name]
-        if validator is None or check_input_model
-        else None
-    )
+    model = None
+    if xml_version is None and (validator is None or check_input_model):
+        model = (
+            SoftwareMetadata
+            if normalized == "software-metadata"
+            else VALIDATION_MODELS[normalized]
+        )
 
     def discovery_error(exc: OSError) -> None:
         totals.discovery_errors += 1
@@ -151,7 +217,9 @@ def validate(
 
     for input_file in collection_paths(input_files, roots, excludes, discovery_error):
         try:
-            outcome, findings = _validate_file(input_file, validator, model, verbose)
+            outcome, findings = _validate_file(
+                input_file, validator, model, verbose, xml_version
+            )
         except Unresolvable as exc:
             raise click.UsageError(f"Cannot apply schema {schema_path}: {exc}") from exc
         totals.record(outcome, findings)
@@ -174,6 +242,8 @@ def validate(
             if check_input_model:
                 checks += " and the Codemeticulous 3.0 input model"
             click.echo(f"{input_file} passed {checks}.")
+        elif version is not None:
+            click.echo(f"{input_file} is valid {format_name} {version} metadata.")
         else:
             click.echo(f"{input_file} is a valid {format_name} file.")
 
@@ -194,13 +264,15 @@ def _validate_file(
     validator: Draft202012Validator | None,
     model: type[BaseModel] | None,
     verbose: bool,
+    xml_version: str | None = None,
 ) -> tuple[FileOutcome, list[Finding]]:
     try:
-        data = (
-            load_json(Path(path))
-            if validator is not None
-            else load_file_autodetect(path)
-        )
+        if xml_version is not None:
+            data = Path(path).read_bytes()
+        elif validator is not None:
+            data = load_json(Path(path))
+        else:
+            data = load_file_autodetect(path)
     except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
         if verbose:
             traceback.print_exc()
@@ -220,6 +292,13 @@ def _validate_file(
                     "pointer": "",
                     "message": "Schema evaluation exceeded the recursion limit",
                 }
+            )
+    if xml_version is not None:
+        try:
+            validate_document(data, "datacite.xml", xml_version)
+        except ValueError as exc:
+            findings.append(
+                {"check": "input-model", "pointer": "", "message": str(exc)}
             )
     if model is not None:
         findings.extend(model_findings(model, data))
@@ -270,6 +349,6 @@ def load_file_autodetect(file_path: str) -> object:
     if ext.lower() == ".json":
         return load_json(Path(file_path))
     if ext.lower() in {".yaml", ".yml", ".cff"}:
-        with open(file_path, encoding="utf-8") as file:
+        with open(file_path, encoding="utf-8-sig") as file:
             return yaml.safe_load(file)
     raise ValueError(f"Unsupported file extension: {ext}.")
