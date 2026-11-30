@@ -1,3 +1,4 @@
-include docs/community-validation.md
-include tests/data/profiles/codefair/codemeta-schema.json
-include tests/data/profiles/codefair/LICENSE
+include CHANGELOG.md CITATION.cff codemeta.json
+include docs/community-validation.md docs/releasing.md
+recursive-include schema *.json
+recursive-include tests *.py *.json *.cff LICENSE

@@ -11,9 +11,9 @@ codemeta -> software-metadata
          -> datacite
 ```
 
-CodeMeta v3 is the only supported input format. CFF and DataCite ingestion is
-deferred. Conversions return a `ConversionResult`; its `value` is the target
-model and its ordered `issues` describe non-fatal information loss.
+CodeMeta 3.0 is the supported input format for conversion. Conversions return
+a `ConversionResult` with a target model in `value` and ordered `issues` that
+describe non-fatal information loss.
 
 ## Installation
 
@@ -71,8 +71,10 @@ codemeticulous validate --format codemeta \
 ```
 
 Add `--check-input-model` to run the Codemeticulous 3.0 input-model check as
-well. See [Community validation profiles](docs/community-validation.md) for a
-sample schema, supported formats, and exit codes.
+well. See [Community validation profiles][community-validation] for a sample
+schema, supported formats, and exit codes.
+
+[community-validation]: https://github.com/SciCodes/codemeticulous/blob/main/docs/community-validation.md
 
 `--discover ROOT` recursively finds `codemeta.json` files. Repeat
 `--exclude GLOB` to skip matching directory subtrees. `--summary` reports
@@ -83,3 +85,12 @@ collection totals and ranks validation findings by affected file count.
 ```bash
 uv run python -m pytest -q
 ```
+
+For distribution checks, TestPyPI rehearsal, and production publishing, see
+the [release guide](https://github.com/SciCodes/codemeticulous/blob/main/docs/releasing.md).
+
+## License
+
+Codemeticulous is licensed under the
+[GNU General Public License](https://www.gnu.org/licenses/gpl-3.0.html), version 3
+or any later version (`GPL-3.0-or-later`).

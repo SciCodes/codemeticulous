@@ -10,9 +10,9 @@ keywords:
 - codemeta
 - research software
 - FAIR
-license: GPL-3.0
+license: GPL-3.0-or-later
 message: If you use this software, please cite it using the metadata from this file.
-repository-code: https://github.com/sgfost/codemeticulous/
+repository-code: https://github.com/SciCodes/codemeticulous
 title: codemeticulous
 type: software
 version: 0.1.0
