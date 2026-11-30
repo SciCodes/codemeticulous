@@ -119,7 +119,7 @@ def test_representable_relations_become_references() -> None:
                 RelatedResource(
                     relation="cites",
                     title="A paper",
-                    resource_type="article",
+                    resource_type="ScholarlyArticle",
                     identifier=Identifier(value="10.1234/paper", scheme="doi"),
                     creators=[person("Grace Hopper")],
                 )
@@ -128,6 +128,7 @@ def test_representable_relations_become_references() -> None:
     )
     reference = result.value.references[0]
     assert reference.title == "A paper"
+    assert reference.type.value == "article"
     assert reference.doi == "10.1234/paper"
     assert reference.authors[0].given_names == "Ada"
 
@@ -253,7 +254,7 @@ def test_software_metadata_maps_to_datacite_semantically() -> None:
         contributors=[
             Contribution(
                 agent=Agent(kind="organization", name="Example Lab"),
-                roles=["researcher"],
+                roles=[" Scientist "],
             )
         ],
         publisher=Agent(
@@ -522,7 +523,7 @@ def test_related_resource_schemes_are_case_insensitive_and_types_are_reported() 
             publication_year=2024,
             relations=[
                 RelatedResource(
-                    relation="cites",
+                    relation="same_as",
                     identifier=Identifier(value="10.1234/paper", scheme="doi"),
                     title="Paper",
                     resource_type="dAtAsEt",
@@ -532,6 +533,7 @@ def test_related_resource_schemes_are_case_insensitive_and_types_are_reported() 
     )
 
     assert result.value.relatedIdentifiers[0].relatedIdentifierType.value == "DOI"
+    assert result.value.relatedIdentifiers[0].relationType is RelationType.IsIdenticalTo
     assert (result.issues[0].path, result.issues[0].message) == (
         "relations[0].title",
         "related resource field is unsupported by DataCite",

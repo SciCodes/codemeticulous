@@ -40,21 +40,6 @@ from codemeticulous.models import (
 
 _URL_ADAPTER = TypeAdapter(AnyUrl)
 
-ROLE_TYPES = {
-    "contact": ContributorType.ContactPerson,
-    "contact person": ContributorType.ContactPerson,
-    "researcher": ContributorType.Researcher,
-    "scientist": ContributorType.Researcher,
-    "editor": ContributorType.Editor,
-    "data curator": ContributorType.DataCurator,
-    "data manager": ContributorType.DataManager,
-    "project manager": ContributorType.ProjectManager,
-    "project member": ContributorType.ProjectMember,
-    "sponsor": ContributorType.Sponsor,
-    "supervisor": ContributorType.Supervisor,
-    "translator": ContributorType.Translator,
-}
-
 
 def _issue(path: str, message: str) -> ConversionIssue:
     return ConversionIssue(path=path, message=message)
@@ -195,8 +180,7 @@ def _contributor_type(
 ) -> ContributorType:
     if not roles:
         return ContributorType.Other
-    normalized = roles[0].strip().lower()
-    result = ROLE_TYPES.get(normalized)
+    result = ContributorType.from_role(roles[0])
     if result is None:
         issues.append(
             _issue(
@@ -258,14 +242,14 @@ def _identifier_type(
             )
         )
         return None
-    normalized = identifier.scheme.lower()
-    for item in RelatedIdentifierType:
-        if item.value.lower() == normalized:
-            return item
-    issues.append(
-        _issue(f"{path}.scheme", "related identifier scheme is unsupported by DataCite")
-    )
-    return None
+    identifier_type = RelatedIdentifierType.from_scheme(identifier.scheme)
+    if identifier_type is None:
+        issues.append(
+            _issue(
+                f"{path}.scheme", "related identifier scheme is unsupported by DataCite"
+            )
+        )
+    return identifier_type
 
 
 def _related(
@@ -284,13 +268,7 @@ def _related(
     identifier_type = _identifier_type(identifier, f"{path}.identifier", issues)
     if identifier_type is None:
         return None
-    relation = {
-        "cites": RelationType.Cites,
-        "requires": RelationType.Requires,
-        "is_part_of": RelationType.IsPartOf,
-        "has_part": RelationType.HasPart,
-        "same_as": RelationType.IsIdenticalTo,
-    }.get(resource.relation)
+    relation = RelationType.from_canonical(resource.relation)
     if relation is None:
         issues.append(_issue(path, "relation is unsupported by DataCite"))
         return None

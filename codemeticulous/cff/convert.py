@@ -31,22 +31,13 @@ from codemeticulous.cff.models import (
     Person,
     Reference,
 )
+from codemeticulous.cff.models import Type1 as ReferenceType
 
 _DOI = re.compile(
     r"^(?:https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}(?:\.\d+)?/[A-Za-z0-9:/_;\-.()\[\]\\]+)$"
 )
 _SWH = re.compile(r"^swh:1:(?:snp|rel|rev|dir|cnt):[0-9a-fA-F]{40}$")
 _SPDX = {item.value for item in LicenseEnum}
-_REFERENCE_TYPES = {
-    "software": "software",
-    "software-code": "software-code",
-    "software_code": "software-code",
-    "article": "article",
-    "scholarlyarticle": "article",
-    "book": "book",
-    "blog": "blog",
-    "website": "website",
-}
 
 
 def _issue(path: str, message: str) -> ConversionIssue:
@@ -205,9 +196,9 @@ def _reference(
     if not resource.creators:
         issues.append(_issue(f"{path}.creators", "CFF references require authors"))
         return None
-    type_name = _REFERENCE_TYPES.get((resource.resource_type or "").lower())
-    if type_name is None:
-        type_name = "generic"
+    reference_type = ReferenceType.from_canonical(resource.resource_type or "")
+    if reference_type is None:
+        reference_type = ReferenceType.generic
         if resource.resource_type:
             issues.append(
                 _issue(
@@ -224,7 +215,7 @@ def _reference(
         )
     kwargs: dict[str, Any] = {
         "title": resource.title,
-        "type": type_name,
+        "type": reference_type,
         "authors": [
             _agent(agent, f"{path}.creators[{i}]", issues)
             for i, agent in enumerate(resource.creators)

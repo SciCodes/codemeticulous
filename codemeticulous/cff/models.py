@@ -14,6 +14,7 @@ MANUAL CHANGES:
 - add ByAliasExcludeNoneMixin to CitationFileFormat
 - do not set a default CitationFileFormat.type
 - remove patterns from all non-str fields
+- add a lookup method for canonical reference types
 """
 
 from __future__ import annotations
@@ -928,6 +929,23 @@ class Type1(Enum):
     unpublished = "unpublished"
     video = "video"
     website = "website"
+
+    @staticmethod
+    def from_canonical(resource_type: str) -> Type1 | None:
+        """Map a supported canonical resource type to a CFF reference type."""
+        return _REFERENCE_TYPES_BY_CANONICAL_NAME.get(resource_type.lower())
+
+
+_REFERENCE_TYPES_BY_CANONICAL_NAME = {
+    "software": Type1.software,
+    "software-code": Type1.software_code,
+    "software_code": Type1.software_code,
+    "article": Type1.article,
+    "scholarlyarticle": Type1.article,
+    "book": Type1.book,
+    "blog": Type1.blog,
+    "website": Type1.website,
+}
 
 
 class Volume(RootModel[str]):
