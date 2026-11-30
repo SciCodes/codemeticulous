@@ -294,6 +294,30 @@ def test_software_metadata_to_codemeta_reconstructs_jsonld_types() -> None:
     assert payload["citation"]["@type"] == "CreativeWork"
 
 
+def test_codemeta_round_trip_preserves_multiple_person_affiliations() -> None:
+    source = CodeMetaV3(
+        name="Tool",
+        author={
+            "@type": "Person",
+            "name": "Ada",
+            "affiliation": [
+                {"@type": "Organization", "name": "First lab"},
+                {
+                    "@type": "Organization",
+                    "name": "Second lab",
+                    "identifier": {"@type": "PropertyValue", "value": "lab-2"},
+                },
+            ],
+        },
+    )
+    result = software_metadata_to_codemeta(codemeta_to_software_metadata(source).value)
+
+    assert result.issues == ()
+    assert result.value.to_jsonld()["author"][0]["affiliation"] == (
+        source.to_jsonld()["author"]["affiliation"]
+    )
+
+
 def test_relations_use_neutral_names_and_preserve_resource_types() -> None:
     url_payload = software_metadata_to_codemeta(
         SoftwareMetadata(

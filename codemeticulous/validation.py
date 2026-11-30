@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
+
+from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema.exceptions import ValidationError as SchemaValidationError
+from pydantic import BaseModel, ValidationError
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012, Schema
+
+if TYPE_CHECKING:
+    from referencing._core import Resolver
+
+
+DIALECT = "https://json-schema.org/draft/2020-12/schema"
+PROFILE_FORMATS = ("date", "email", "ipv4", "ipv6", "regex", "uuid")
+
+
+class Finding(TypedDict):
+    check: str
+    pointer: str
+    message: str
+    keyword: NotRequired[str]
+    details: NotRequired[list[Finding]]
+
+
+def _reject_json_constant(value: str) -> Never:
+    raise ValueError(f"{value} is not a valid JSON constant")
+
+
+def load_json(path: Path) -> object:
+    with path.open(encoding="utf-8") as file:
+        return json.load(file, parse_constant=_reject_json_constant)
+
+
+def _check_references(
+    resource: Resource[Schema], resolver: Resolver[Schema], seen: set[int]
+) -> None:
+    schema = resource.contents
+    if isinstance(schema, bool) or id(schema) in seen:
+        return
+    seen.add(id(schema))
+    if schema.get("$schema", DIALECT) not in (DIALECT, f"{DIALECT}#"):
+        raise ValueError("expected JSON Schema Draft 2020-12")
+    for keyword in ("$ref", "$dynamicRef"):
+        if keyword in schema:
+            reference = schema[keyword]
+            if reference and not reference.startswith("#"):
+                raise ValueError(f"{keyword} must be internal: {reference!r}")
+            resolved = resolver.lookup(reference)
+            if not isinstance(resolved.contents, (dict, bool)):
+                raise ValueError(f"{keyword} does not point to a schema: {reference!r}")
+            if id(resolved.contents) not in seen:
+                Draft202012Validator.check_schema(resolved.contents)
+                _check_references(
+                    DRAFT202012.create_resource(resolved.contents),
+                    resolved.resolver,
+                    seen,
+                )
+    for child in resource.subresources():
+        _check_references(child, resolver.in_subresource(child), seen)
+
+
+def load_profile(path: Path) -> tuple[str, Draft202012Validator]:
+    schema = load_json(path)
+    Draft202012Validator.check_schema(schema)
+    registry = Registry()
+    resource = DRAFT202012.create_resource(schema)
+    _check_references(resource, registry.resolver_with_root(resource), set())
+    title = schema.get("title") if isinstance(schema, dict) else None
+    return title or path.name, Draft202012Validator(
+        schema,
+        registry=registry,
+        format_checker=FormatChecker(formats=PROFILE_FORMATS),
+    )
+
+
+def _pointer(path: Iterable[str | int]) -> str:
+    return "".join(
+        "/" + str(part).replace("~", "~0").replace("/", "~1") for part in path
+    )
+
+
+def schema_finding(error: SchemaValidationError) -> Finding:
+    finding: Finding = {
+        "check": "community-schema",
+        "pointer": _pointer(error.absolute_path),
+        "message": error.message,
+    }
+    if error.validator is not None:
+        finding["keyword"] = error.validator
+    if error.context:
+        finding["details"] = [schema_finding(child) for child in error.context]
+    return finding
+
+
+def _submitted_path(data: object, location: tuple[str | int, ...]) -> list[str | int]:
+    """Resolve the part of a model error location present in the input."""
+    path: list[str | int] = []
+    for part in location:
+        if isinstance(data, dict) and part in data:
+            data = data[part]
+        elif isinstance(data, list) and isinstance(part, int) and 0 <= part < len(data):
+            data = data[part]
+        else:
+            break
+        path.append(part)
+    return path
+
+
+def model_findings(model: type[BaseModel], data: object) -> list[Finding]:
+    try:
+        model.model_validate(data)
+    except ValidationError as exc:
+        findings: list[Finding] = []
+        for error in exc.errors(include_url=False, include_input=False):
+            location = error["loc"]
+            message = error["msg"]
+            if error["type"] == "missing" and location:
+                message = f"Missing required field {location[-1]!r}"
+            findings.append(
+                {
+                    "check": "input-model",
+                    "pointer": _pointer(_submitted_path(data, location)),
+                    "keyword": error["type"],
+                    "message": message,
+                }
+            )
+        return findings
+    return []

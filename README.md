@@ -62,6 +62,22 @@ to stdout. Invalid input, unsupported directions, validation failures, and
 serialization failures exit nonzero. `validate` is independent of conversion
 and supports format-specific validation for CodeMeta, CFF, and DataCite.
 
+To apply a community JSON Schema to one or more CodeMeta files:
+
+```bash
+codemeticulous validate --format codemeta \
+  --schema repository.schema.json --discover records \
+  --exclude vendor --report jsonl --summary
+```
+
+Add `--check-input-model` to run the Codemeticulous 3.0 input-model check as
+well. See [Community validation profiles](docs/community-validation.md) for a
+sample schema, supported formats, and exit codes.
+
+`--discover ROOT` recursively finds `codemeta.json` files. Repeat
+`--exclude GLOB` to skip matching directory subtrees. `--summary` reports
+collection totals and ranks validation findings by affected file count.
+
 ## Tests
 
 ```bash

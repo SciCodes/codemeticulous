@@ -26,7 +26,6 @@ from codemeticulous.models import (
     SoftwareMetadata,
 )
 
-
 RELATIONS = {
     "citation": "cites",
     "softwareRequirements": "requires",
@@ -433,36 +432,32 @@ def _provider_agent(
             )
             for item in agent.identifiers
         ]
-    if agent.affiliations:
-        if target is Person:
-            affiliation = agent.affiliations[0]
-            affiliation_identifier = (
-                PropertyValue(
-                    property_id=affiliation.identifier.scheme,
-                    value=affiliation.identifier.value,
-                )
-                if affiliation.identifier
-                else None
-            )
-            kwargs["affiliation"] = Organization(
+    if target is Person and agent.affiliations:
+        affiliations = [
+            Organization(
                 name=affiliation.name,
-                identifier=affiliation_identifier,
-            )
-            for index in range(1, len(agent.affiliations)):
-                issues.append(
-                    _issue(
-                        f"{path}.affiliations[{index}]",
-                        "additional affiliations are unsupported",
+                identifier=(
+                    PropertyValue(
+                        property_id=affiliation.identifier.scheme,
+                        value=affiliation.identifier.value,
                     )
-                )
-        else:
-            issues.extend(
-                _issue(
-                    f"{path}.affiliations[{index}]",
-                    "organization affiliations are unsupported",
-                )
-                for index in range(len(agent.affiliations))
+                    if affiliation.identifier
+                    else None
+                ),
             )
+            for affiliation in agent.affiliations
+        ]
+        kwargs["affiliation"] = (
+            affiliations[0] if len(affiliations) == 1 else affiliations
+        )
+    elif agent.affiliations:
+        issues.extend(
+            _issue(
+                f"{path}.affiliations[{index}]",
+                "organization affiliations are unsupported",
+            )
+            for index, _ in enumerate(agent.affiliations)
+        )
     return target(**kwargs)
 
 

@@ -1,0 +1,3 @@
+include docs/community-validation.md
+include tests/data/profiles/codefair/codemeta-schema.json
+include tests/data/profiles/codefair/LICENSE
