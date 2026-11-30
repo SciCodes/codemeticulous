@@ -144,18 +144,37 @@ def test_warns_about_distinct_codemeta_dois(
     assert has_warning is warns
 
 
-def test_datacite_omits_an_alternate_matching_the_primary_doi() -> None:
+@pytest.mark.parametrize(
+    ("node_id", "identifier", "primary_doi"),
+    [
+        ("https://doi.org/10.1234/example", "doi:10.1234/EXAMPLE", "10.1234/example"),
+        ("https://doi.org/10.1000/res%23test", "10.1000/res#test", "10.1000/res#test"),
+        (
+            "https://doi.org/10.1000/res%2523+test?ignore=%23#fragment",
+            "10.1000/res%23+test",
+            "10.1000/res%23+test",
+        ),
+    ],
+)
+def test_datacite_omits_an_alternate_matching_the_primary_doi(
+    node_id: str, identifier: str, primary_doi: str
+) -> None:
     target = DataCiteXml(DataCiteVersion.V4_6)
     result = convert(
         SourceFormat.CODEMETA,
         target,
-        {**CODEMETA, "identifier": "doi:10.1234/EXAMPLE"},
+        {**CODEMETA, "@id": node_id, "identifier": identifier},
     )
 
-    assert result.value.doi == "10.1234/example"
+    assert result.value.doi == primary_doi
     assert result.value.alternateIdentifiers is None
-    assert all("additional DOI demoted" not in issue.message for issue in result.issues)
-    assert "<alternateIdentifiers>" not in serialize(result.value, target)
+    assert not any(
+        "distinct DOIs" in issue.message or "additional DOI demoted" in issue.message
+        for issue in result.issues
+    )
+    document = serialize(result.value, target)
+    assert f'<identifier identifierType="DOI">{primary_doi}</identifier>' in document
+    assert "<alternateIdentifiers>" not in document
 
 
 @pytest.mark.parametrize("version", list(DataCiteVersion))

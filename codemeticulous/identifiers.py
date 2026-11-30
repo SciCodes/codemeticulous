@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from string import ascii_lowercase, ascii_uppercase
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 _DOI = re.compile(r"^10\.\d{4,9}(?:\.\d+)?/\S+$", re.IGNORECASE)
 _DOI_CASE_TRANSLATION = str.maketrans(ascii_uppercase, ascii_lowercase)
@@ -16,12 +16,12 @@ def normalize_doi(value: str) -> str | None:
     else:
         try:
             parsed = urlsplit(candidate)
+            if parsed.scheme in {"http", "https"}:
+                if parsed.netloc.lower() not in {"doi.org", "dx.doi.org"}:
+                    return None
+                candidate = unquote(parsed.path.lstrip("/"), errors="strict")
         except ValueError:
             return None
-        if parsed.scheme in {"http", "https"}:
-            if parsed.netloc.lower() not in {"doi.org", "dx.doi.org"}:
-                return None
-            candidate = parsed.path.lstrip("/")
     return candidate if _DOI.fullmatch(candidate) else None
 
 
