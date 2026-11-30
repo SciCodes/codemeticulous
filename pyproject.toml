@@ -9,6 +9,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "click>=8.1.7",
     "jsonschema>=4.22",
+    "lxml>=5.3,<7",
     "pydantic-codemeta>=0.2.0,<0.3",
     "pydantic>=2.9.2,<3",
     "pyyaml>=6.0.2",
@@ -39,5 +40,14 @@ build-backend = "setuptools.build_meta"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-include = ["codemeticulous", "codemeticulous.*"]
-exclude = ["tests*", "schema"]
+include = ["codemeticulous", "codemeticulous.*", "schema"]
+exclude = ["tests*"]
+
+[tool.setuptools.package-data]
+schema = [
+    "*/*.json",
+    "*/*.md",
+    "*/*/*.json",
+    "*/*/*.xsd",
+    "*/*/*/*.xsd",
+]

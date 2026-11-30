@@ -10,6 +10,7 @@ WORKDIR /build
 COPY --chmod=644 pyproject.toml uv.lock README.md LICENSE ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY codemeticulous ./codemeticulous
+COPY schema ./schema
 RUN uv sync --locked --no-dev --no-editable
 COPY --chmod=644 scripts/smoke_release.py ./smoke_release.py
 

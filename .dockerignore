@@ -6,6 +6,8 @@
 !uv.lock
 !codemeticulous/
 !codemeticulous/**
+!schema/
+!schema/**
 !scripts/
 !scripts/smoke_release.py
 **/__pycache__/

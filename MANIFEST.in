@@ -1,4 +1,4 @@
 include CHANGELOG.md CITATION.cff codemeta.json
 include docs/community-validation.md docs/releasing.md
-recursive-include schema *.json
+recursive-include schema *.json *.md *.xsd
 recursive-include tests *.py *.json *.cff LICENSE
