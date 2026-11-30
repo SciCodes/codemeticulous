@@ -35,6 +35,7 @@ from codemeticulous.validation import (
     validate_document,
 )
 from codemeticulous.models import SoftwareMetadata
+from codemeticulous.skills import SKILL_NAMES, install_skill
 
 SOURCE_FORMATS = (
     "collected-software-metadata",
@@ -342,6 +343,44 @@ def dump_data(data: BaseModel, target_format: str) -> str:
     if target_format == "cff":
         return data.yaml()
     return data.model_dump_json(by_alias=True, exclude_none=True)
+
+
+@cli.group(name="skill")
+def skill_group() -> None:
+    """Manage agent skills bundled with codemeticulous."""
+
+
+@skill_group.command(name="install")
+@click.argument("name", type=click.Choice(SKILL_NAMES))
+@click.option(
+    "--agent",
+    type=click.Choice(("codex", "copilot", "claude", "all")),
+    default="codex",
+    show_default=True,
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Replace an existing installed copy.",
+)
+def install_skill_command(
+    name: str,
+    agent: str,
+    force: bool,
+) -> None:
+    """Install a bundled skill into the current Git repository."""
+
+    try:
+        destinations = install_skill(
+            name=name,
+            agent=agent,
+            force=force,
+        )
+    except (FileExistsError, OSError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    for destination in destinations:
+        click.echo(f"Installed {name} to {destination}")
 
 
 def load_file_autodetect(file_path: str) -> object:

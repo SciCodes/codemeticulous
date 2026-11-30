@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -285,3 +286,90 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
         )
         assert validated.exit_code == 0, validated.output
         assert json.loads(validated.stdout)["result"] == "pass"
+
+
+def _git_repository(path: Path) -> Path:
+    path.mkdir()
+    subprocess.run(
+        ["git", "init", "--quiet"],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
+def test_skill_install_uses_git_repository_root(tmp_path: Path, monkeypatch) -> None:
+    runner = CliRunner()
+    repository = _git_repository(tmp_path / "repository")
+    nested_directory = repository / "src" / "package"
+    nested_directory.mkdir(parents=True)
+    monkeypatch.chdir(nested_directory)
+
+    result = runner.invoke(
+        cli,
+        [
+            "skill",
+            "install",
+            "research-software-metadata",
+        ],
+    )
+
+    destination = repository / ".agents" / "skills" / "research-software-metadata"
+    assert result.exit_code == 0
+    assert (destination / "SKILL.md").is_file()
+    assert (destination / "references" / "collection-contract.md").is_file()
+
+
+def test_skill_install_refuses_overwrite(tmp_path: Path, monkeypatch) -> None:
+    runner = CliRunner()
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    arguments = [
+        "skill",
+        "install",
+        "research-software-metadata",
+    ]
+
+    assert runner.invoke(cli, arguments).exit_code == 0
+
+    second = runner.invoke(cli, arguments)
+
+    assert second.exit_code != 0
+    assert "already exists" in second.output
+
+
+def test_skill_install_all_agents(tmp_path: Path, monkeypatch) -> None:
+    runner = CliRunner()
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+
+    result = runner.invoke(
+        cli,
+        [
+            "skill",
+            "install",
+            "research-software-metadata",
+            "--agent",
+            "all",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert (repository / ".agents/skills/research-software-metadata/SKILL.md").is_file()
+    assert (repository / ".claude/skills/research-software-metadata/SKILL.md").is_file()
+
+
+def test_skill_install_requires_git_repository(tmp_path: Path, monkeypatch) -> None:
+    runner = CliRunner()
+    outside_repository = tmp_path / "not-a-repository"
+    outside_repository.mkdir()
+    monkeypatch.chdir(outside_repository)
+
+    result = runner.invoke(
+        cli,
+        ["skill", "install", "research-software-metadata"],
+    )
+
+    assert result.exit_code != 0
+    assert "must be run from inside a Git repository" in result.output

@@ -51,3 +51,7 @@ schema = [
     "*/*/*.xsd",
     "*/*/*/*.xsd",
 ]
+"codemeticulous.skills" = [
+    "research-software-metadata/SKILL.md",
+    "research-software-metadata/references/*.md",
+]

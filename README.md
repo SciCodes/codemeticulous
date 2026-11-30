@@ -129,6 +129,36 @@ schema, supported formats, and exit codes.
 `--exclude GLOB` to skip matching directory subtrees. `--summary` reports
 collection totals and ranks validation findings by affected file count.
 
+## Agent skill
+
+`research-software-metadata` skill teaches an agent to resolve a
+research software identifier, collect and reconcile source metadata with
+field-level provenance, select a supported
+metadata adapter, invoke the versioned library interface, validate the result,
+and report conflicts or missing data without fabrication. CodeMeta JSON,
+Citation File Format, and DataCite XML are the initial adapters rather than the
+boundary of the skill.
+
+Install the skill by running the command from anywhere inside the project with codemeticulous installed:
+
+```bash
+uv run codemeticulous skill install research-software-metadata
+```
+
+The command discovers the repository root with Git and installs the skill at
+`.agents/skills/research-software-metadata`.
+
+```bash
+uv run codemeticulous skill install research-software-metadata --agent all
+```
+
+| Coding agent | CLI option | Skill directory |
+| --- | --- | --- |
+| Codex | `--agent codex` (default) | `.agents/skills` |
+| GitHub Copilot | `--agent copilot` | `.agents/skills` |
+| Claude Code | `--agent claude` | `.claude/skills` |
+| All supported agents | `--agent all` | `.agents/skills` and `.claude/skills` |
+
 ## Tests
 
 ```bash
