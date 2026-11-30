@@ -40,16 +40,14 @@ build-backend = "setuptools.build_meta"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-include = ["codemeticulous", "codemeticulous.*", "schema"]
+include = ["codemeticulous", "codemeticulous.*"]
 exclude = ["tests*"]
 
 [tool.setuptools.package-data]
-schema = [
-    "*/*.json",
-    "*/*.md",
-    "*/*/*.json",
-    "*/*/*.xsd",
-    "*/*/*/*.xsd",
+"codemeticulous.datacite.schemas" = [
+    "NOTICE.md",
+    "*/*.xsd",
+    "*/include/*.xsd",
 ]
 "codemeticulous.skills" = [
     "research-software-metadata/SKILL.md",

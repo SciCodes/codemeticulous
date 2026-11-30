@@ -115,8 +115,10 @@ def test_datacite_xml_serializes_and_validates_against_xsd(version: str) -> None
 
 
 @pytest.mark.parametrize("version", ["4.5", "4.6"])
-def test_datacite_xsd_uses_top_level_schema_resource(version: str) -> None:
-    expected = Path(str(files("schema").joinpath("datacite", version, "metadata.xsd")))
+def test_datacite_xsd_uses_packaged_schema_resource(version: str) -> None:
+    expected = Path(
+        str(files("codemeticulous.datacite.schemas").joinpath(version, "metadata.xsd"))
+    )
 
     assert _schema_path(version) == expected
     assert expected.is_file()

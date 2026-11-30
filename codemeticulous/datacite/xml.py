@@ -94,7 +94,7 @@ def _schema_path(version: str) -> Path:
         raise ValueError(
             f"Unsupported DataCite XML version: {version}. Supported: {choices}"
         )
-    resource = files("schema").joinpath("datacite", version, "metadata.xsd")
+    resource = files("codemeticulous.datacite.schemas").joinpath(version, "metadata.xsd")
     return Path(str(resource))
 
 
