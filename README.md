@@ -185,6 +185,8 @@ uv run codemeticulous skill install research-software-metadata --agent all
 | Claude Code | `--agent claude` | `.claude/skills` |
 | All supported agents | `--agent all` | `.agents/skills` and `.claude/skills` |
 
+Skill destinations must resolve to their listed paths inside the checkout.
+
 ## Tests
 
 ```bash

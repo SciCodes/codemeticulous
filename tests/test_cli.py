@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+import codemeticulous.skills as skills
 from codemeticulous.cli import cli
 from codemeticulous.datacite.xml import DATACITE_NAMESPACE, XSI_NAMESPACE
 
@@ -452,7 +453,9 @@ def test_skill_install_uses_git_repository_root(
     assert (destination / "references" / "collection-contract.md").is_file()
 
 
-def test_skill_install_refuses_overwrite(tmp_path: Path, monkeypatch) -> None:
+def test_skill_install_requires_force_to_replace_its_path(
+    tmp_path: Path, monkeypatch
+) -> None:
     runner = CliRunner()
     repository = _git_repository(tmp_path / "repository")
     monkeypatch.chdir(repository)
@@ -468,6 +471,22 @@ def test_skill_install_refuses_overwrite(tmp_path: Path, monkeypatch) -> None:
 
     assert second.exit_code != 0
     assert "already exists" in second.output
+
+    skill_root = repository / ".agents/skills"
+    installed = skill_root / "research-software-metadata"
+    stale_file = installed / "stale.txt"
+    stale_file.write_text("old contents", encoding="utf-8")
+    neighboring_skill = skill_root / "another-skill"
+    neighboring_skill.mkdir()
+    neighboring_file = neighboring_skill / "SKILL.md"
+    neighboring_file.write_text("neighboring skill", encoding="utf-8")
+
+    replaced = runner.invoke(cli, [*arguments, "--force"])
+
+    assert replaced.exit_code == 0, replaced.output
+    assert (installed / "SKILL.md").is_file()
+    assert not stale_file.exists()
+    assert neighboring_file.read_text(encoding="utf-8") == "neighboring skill"
 
 
 def test_skill_install_all_agents(tmp_path: Path, monkeypatch) -> None:
@@ -536,7 +555,7 @@ def test_skill_install_rejects_a_destination_outside_the_repository(
     )
 
     assert result.exit_code == 1
-    assert "outside the Git repository" in result.output
+    assert "redirected from the expected path" in result.output
     assert list(outside.iterdir()) == []
 
 
@@ -558,10 +577,54 @@ def test_skill_force_install_rejects_the_checkout_root(
     result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
 
     assert result.exit_code == 1, result.output
-    assert "resolves to the Git repository root" in result.output
+    assert "redirected from the expected path" in result.output
     assert (repository / ".git").is_dir()
     assert project_file.read_text(encoding="utf-8") == "original contents"
     assert list(tmp_path.iterdir()) == [repository]
+
+
+def test_skill_force_install_rejects_a_redirect_inside_the_checkout(
+    tmp_path: Path, monkeypatch
+) -> None:
+    name = "research-software-metadata"
+    repository = _git_repository(tmp_path / "repository")
+    other_directory = repository / "docs"
+    existing = other_directory / name
+    existing.mkdir(parents=True)
+    project_file = existing / "notes.txt"
+    project_file.write_text("original contents", encoding="utf-8")
+    (repository / ".agents").mkdir()
+    (repository / ".agents/skills").symlink_to(
+        other_directory, target_is_directory=True
+    )
+    monkeypatch.chdir(repository)
+
+    def unexpected_staging(*args, **kwargs):
+        pytest.fail("unexpected staging outside the expected skill directory")
+
+    monkeypatch.setattr(skills, "mkdtemp", unexpected_staging)
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
+
+    assert result.exit_code == 1, result.output
+    assert "redirected from the expected path" in result.output
+    assert project_file.read_text(encoding="utf-8") == "original contents"
+
+
+def test_skill_force_install_rejects_a_symlink_at_the_expected_path(
+    tmp_path: Path, monkeypatch
+) -> None:
+    name = "research-software-metadata"
+    repository = _git_repository(tmp_path / "repository")
+    destination = repository / ".agents/skills" / name
+    destination.parent.mkdir(parents=True)
+    destination.symlink_to(destination.name, target_is_directory=True)
+    monkeypatch.chdir(repository)
+
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
+
+    assert result.exit_code == 1, result.output
+    assert "must not be a symlink" in result.output
+    assert destination.is_symlink()
 
 
 def test_skill_install_restores_previous_copies_if_replacement_fails(

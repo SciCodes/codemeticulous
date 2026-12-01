@@ -63,20 +63,16 @@ def git_repository_root(start: Path | None = None) -> Path:
     return Path(os.fsdecode(result.stdout.removesuffix(b"\n"))).resolve()
 
 
-def _check_destination(project: Path, destination: Path, force: bool) -> Path:
+def _check_destination(destination: Path, force: bool) -> None:
     if destination.is_symlink():
         raise ValueError(f"Skill destination must not be a symlink: {destination}")
     try:
         resolved = destination.resolve()
-    except RuntimeError as exc:
+    except (OSError, RuntimeError) as exc:
         raise ValueError(f"Cannot resolve skill destination: {destination}") from exc
-    if resolved == project:
+    if resolved != destination:
         raise ValueError(
-            f"Skill destination resolves to the Git repository root: {destination}"
-        )
-    if not resolved.is_relative_to(project):
-        raise ValueError(
-            f"Skill destination is outside the Git repository: {destination}"
+            f"Skill destination redirected from the expected path {destination} to {resolved}"
         )
     if destination.exists():
         if not force:
@@ -85,7 +81,6 @@ def _check_destination(project: Path, destination: Path, force: bool) -> Path:
             )
         if not destination.is_dir():
             raise ValueError(f"Skill destination must be a directory: {destination}")
-    return resolved
 
 
 def install_skill(
@@ -98,11 +93,11 @@ def install_skill(
 
     source = bundled_skill(name)
     project = git_repository_root()
-    destinations: dict[Path, Path] = {}
-    for relative_directory in AGENT_DIRECTORIES[agent]:
-        destination = project / relative_directory / name
-        resolved = _check_destination(project, destination, force)
-        destinations.setdefault(resolved, destination)
+    destinations = [
+        project / directory / name for directory in AGENT_DIRECTORIES[agent]
+    ]
+    for destination in destinations:
+        _check_destination(destination, force)
 
     staged: list[tuple[Path, Path]] = []
     completed = False
@@ -115,7 +110,7 @@ def install_skill(
 
         with ExitStack() as rollback:
             for destination, staging in staged:
-                _check_destination(project, destination, force)
+                _check_destination(destination, force)
                 previous = staging / "previous"
                 if destination.exists():
                     destination.rename(previous)
@@ -131,4 +126,4 @@ def install_skill(
             if completed or not (staging / "previous").exists():
                 shutil.rmtree(staging, ignore_errors=True)
 
-    return list(destinations.values())
+    return destinations
