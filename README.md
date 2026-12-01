@@ -130,6 +130,7 @@ Use `datacite.json` (or `datacite`) for DataCite JSON 4.6, and `datacite.xml`
 for DataCite XML 4.5 or 4.6. The format name selects the representation and
 `--version` selects its schema version. A landing-page URL is written as `url`
 in JSON and as a URL alternate identifier in XML.
+DataCite XML validation rejects `DOCTYPE` declarations.
 
 Conversion issues are printed to stderr while the target document is printed
 to stdout. Invalid input, unsupported directions, validation failures, and

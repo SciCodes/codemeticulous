@@ -123,6 +123,9 @@ def validate_datacite_xml(document: str | bytes, version: DataCiteVersion) -> No
         raise DataCiteXmlParseError(
             f"Invalid DataCite {version.value} XML: {exc}"
         ) from exc
+    # lxml-stubs omits DocInfo.doctype.
+    if root.getroottree().docinfo.doctype:  # type: ignore[union-attr]
+        raise ValueError("DOCTYPE declarations are unsupported in DataCite XML")
     try:
         locations = root.get(f"{{{XSI_NAMESPACE}}}schemaLocation", "").split()
         if len(locations) % 2:

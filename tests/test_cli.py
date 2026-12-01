@@ -408,6 +408,50 @@ def test_cli_distinguishes_malformed_and_schema_invalid_xml(
     assert summary["malformed"] == summary["failed"] == 1
 
 
+def test_cli_rejects_datacite_doctype_and_continues_validating(tmp_path: Path) -> None:
+    schema_url = "https://schema.datacite.org/meta/kernel-4.6/metadata.xsd"
+    document = f"""<resource xmlns="{DATACITE_NAMESPACE}" xmlns:xsi="{XSI_NAMESPACE}"
+      xsi:schemaLocation="{DATACITE_NAMESPACE} {schema_url}">
+      <identifier identifierType="DOI">10.1234/tool</identifier>
+      <creators><creator><creatorName>Ada</creatorName></creator></creators>
+      <titles><title>Tool</title></titles>
+      <publisher>Press</publisher>
+      <publicationYear>2024</publicationYear>
+      <resourceType resourceTypeGeneral="Software"/>
+    </resource>"""
+    with_doctype = tmp_path / "with-doctype.xml"
+    valid = tmp_path / "valid.xml"
+    with_doctype.write_text(f"<!DOCTYPE resource>\n{document}", encoding="utf-8")
+    valid.write_text(document, encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            "--format",
+            "datacite.xml",
+            "--version",
+            "4.6",
+            "--report",
+            "jsonl",
+            "--summary",
+            str(with_doctype),
+            str(valid),
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    rejected, accepted, summary = map(json.loads, result.stdout.splitlines())
+    assert rejected["file"] == str(with_doctype)
+    assert rejected["result"] == "fail"
+    assert rejected["findings"][0]["check"] == "input-model"
+    assert "DOCTYPE" in rejected["findings"][0]["message"]
+    assert accepted["file"] == str(valid)
+    assert accepted["result"] == "pass"
+    assert summary["passed"] == summary["failed"] == 1
+    assert summary["malformed"] == 0
+
+
 def _git_repository(path: Path) -> Path:
     path.mkdir()
     subprocess.run(
