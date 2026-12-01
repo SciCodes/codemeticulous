@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import traceback
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 import click
 import yaml
@@ -19,10 +20,12 @@ from codemeticulous.collection import CollectionSummary, FileOutcome, collection
 from codemeticulous.conversion import ConversionError
 from codemeticulous.convert import convert as convert_metadata
 from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
-from codemeticulous.formats import DataCiteVersion, SourceFormat
+from codemeticulous.formats import SOURCE_FORMATS, DataCiteVersion, MetadataFormat
 from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
     Finding,
+    cff_validator,
+    load_cff_document,
     load_json,
     load_profile,
     model_findings,
@@ -31,28 +34,16 @@ from codemeticulous.validation import (
 from codemeticulous.skills import SKILL_NAMES, install_skill
 
 from codemeticulous.targets import (
-    Cff,
+    MODEL_TARGETS,
+    TARGET_FORMATS,
     CodeMetaJson,
-    DataCiteJson,
     DataCiteXml,
-    SoftwareMetadataJson,
     Target,
 )
 
-SOURCE_FORMATS = tuple(source.value for source in SourceFormat) + ("codemeta.json",)
-MODEL_TARGETS: dict[str, Target[Any]] = {
-    "software-metadata": SoftwareMetadataJson(),
-    "codemeta": CodeMetaJson(),
-    "codemeta.json": CodeMetaJson(),
-    "cff": Cff(),
-    "datacite": DataCiteJson(),
-    "datacite.json": DataCiteJson(),
-}
-TARGET_FORMATS = tuple(MODEL_TARGETS) + ("datacite.xml",)
 
-
-def _parse_target(format_name: str, version: str | None) -> Target[Any]:
-    if format_name == "datacite.xml":
+def _parse_target(fmt: MetadataFormat, version: str | None) -> Target[Any]:
+    if fmt is MetadataFormat.DATACITE_XML:
         if version is None:
             raise ConversionError("--version is required for DataCite XML validation.")
         try:
@@ -60,13 +51,13 @@ def _parse_target(format_name: str, version: str | None) -> Target[Any]:
         except ValueError as exc:
             choices = ", ".join(item.value for item in DataCiteVersion)
             raise ConversionError(
-                f"Unsupported {format_name} version: {version}. Supported: {choices}"
+                f"Unsupported {fmt.value} version: {version}. Supported: {choices}"
             ) from exc
 
-    target = MODEL_TARGETS[format_name]
+    target = MODEL_TARGETS[fmt]
     if version is not None and version != target.version.value:
         raise ConversionError(
-            f"Unsupported {format_name} version: {version}. Supported: {target.version.value}"
+            f"Unsupported {fmt.value} version: {version}. Supported: {target.version.value}"
         )
     return target
 
@@ -84,7 +75,9 @@ def cli() -> None:
     "-t", "--to", "target_format", type=click.Choice(TARGET_FORMATS), required=True
 )
 @click.option("--version", help="Exact target schema version.")
-@click.option("-o", "--output", "output_file", type=click.File("w"), default=None)
+@click.option(
+    "-o", "--output", "output_path", type=click.Path(dir_okay=False, readable=False)
+)
 @click.option("-v", "--verbose", is_flag=True, default=False)
 @click.option(
     "--allow-unprovenanced",
@@ -98,26 +91,27 @@ def convert_command(
     target_format: str,
     version: str | None,
     input_file: str,
-    output_file: TextIO | None,
+    output_path: str | None,
     verbose: bool,
     allow_unprovenanced: bool,
 ) -> None:
     """Convert INPUT_FILE to an explicitly versioned target."""
 
+    source = SOURCE_FORMATS[source_format]
+    target_kind = TARGET_FORMATS[target_format]
+    # Only the original short option spellings enable unversioned output.
     legacy = (
         version is None
         and source_format == "codemeta"
-        and target_format in ("software-metadata", "codemeta", "cff", "datacite")
+        and target_kind is not MetadataFormat.DATACITE_XML
+        and target_format == target_kind.value.removesuffix(".json")
     )
     if version is None and not legacy:
         raise click.UsageError("--version is required for this conversion.")
 
-    source = SourceFormat(
-        "codemeta" if source_format == "codemeta.json" else source_format
-    )
     try:
-        target = _parse_target(target_format, version)
-        if source is SourceFormat.SOFTWARE_METADATA and not allow_unprovenanced:
+        target = _parse_target(target_kind, version)
+        if source is MetadataFormat.SOFTWARE_METADATA and not allow_unprovenanced:
             raise ConversionError(
                 "Direct software-metadata input requires --allow-unprovenanced; "
                 "agent workflows must use collected-software-metadata"
@@ -131,15 +125,33 @@ def convert_command(
         output_data = (
             _dump_legacy(result.value) if legacy else serialize(result.value, target)
         )
+        if output_path is None:
+            click.echo(output_data)
+        elif (
+            source is MetadataFormat.COLLECTED_SOFTWARE_METADATA and output_path != "-"
+        ):
+            _write_collected_output(Path(input_file), Path(output_path), output_data)
+        else:
+            with click.open_file(output_path, "w") as output_file:
+                output_file.write(output_data)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         if verbose:
             traceback.print_exc()
         raise click.ClickException(f"Error during conversion: {exc}") from exc
 
-    if output_file:
-        output_file.write(output_data)
-    else:
-        click.echo(output_data)
+
+def _write_collected_output(provenance: Path, destination: Path, document: str) -> None:
+    # Open without truncation so the identity check and write use the same handle.
+    with destination.open("a", encoding="utf-8") as output:
+        opened = os.fstat(output.fileno())
+        if os.path.samestat(opened, provenance.stat()):
+            raise ConversionError(
+                f"--output refers to the provenance input {provenance}. "
+                "Choose a different output file."
+            )
+        if stat.S_ISREG(opened.st_mode):
+            output.truncate(0)
+        output.write(document)
 
 
 @cli.command(name="validate")
@@ -201,7 +213,7 @@ def validate(
     if not input_files and not roots:
         raise click.UsageError("Provide an input file or --discover ROOT.")
     try:
-        target = _parse_target(format_name, version)
+        target = _parse_target(TARGET_FORMATS[format_name], version)
     except ConversionError as exc:
         raise click.UsageError(str(exc)) from exc
     xml_version = target.version if isinstance(target, DataCiteXml) else None
@@ -285,6 +297,8 @@ def _validate_file(
     try:
         if xml_version is not None:
             data = Path(path).read_bytes()
+        elif model is CitationFileFormat:
+            data = load_cff_document(Path(path).read_bytes())
         elif validator is not None:
             data = load_json(Path(path))
         else:
@@ -296,15 +310,18 @@ def _validate_file(
         return outcome, [{"check": "input", "pointer": "", "message": str(exc)}]
 
     findings: list[Finding] = []
-    if validator is not None:
+    schema_validator = cff_validator() if model is CitationFileFormat else validator
+    if schema_validator is not None:
+        check = "cff-schema" if model is CitationFileFormat else "community-schema"
         try:
             findings.extend(
-                schema_finding(error) for error in validator.iter_errors(data)
+                schema_finding(error, check)
+                for error in schema_validator.iter_errors(data)
             )
         except RecursionError:
             findings.append(
                 {
-                    "check": "community-schema",
+                    "check": check,
                     "pointer": "",
                     "message": "Schema evaluation exceeded the recursion limit",
                 }
@@ -320,7 +337,7 @@ def _validate_file(
             findings.append(
                 {"check": "input-model", "pointer": "", "message": str(exc)}
             )
-    if model is not None:
+    if model is not None and model is not CitationFileFormat:
         findings.extend(model_findings(model, data))
     return ("failed" if findings else "passed"), findings
 

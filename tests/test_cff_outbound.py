@@ -54,6 +54,7 @@ def test_maps_neutral_fields_and_repository_precedence() -> None:
             creators=[person()],
             date_released=date(2024, 1, 2),
             version="1.0",
+            revision="abc123",
             keywords=["example"],
             identifiers=[Identifier(value="10.1234/demo", scheme="doi")],
             repository="https://repo.example/item",
@@ -67,6 +68,7 @@ def test_maps_neutral_fields_and_repository_precedence() -> None:
     assert cff.title == "Demo"
     assert cff.abstract == "An example"
     assert cff.authors[0].family_names == "Lovelace"
+    assert cff.commit == "abc123"
     assert cff.doi == "10.1234/demo"
     assert cff.date_released == date(2024, 1, 2)
     assert str(cff.repository_code) == "https://github.com/example/demo"
@@ -99,7 +101,8 @@ def test_typed_license_and_identifiers() -> None:
     assert [item.type for item in result.value.identifiers] == ["swh", "url"]
 
 
-def test_representable_relations_become_references() -> None:
+@pytest.mark.parametrize("resource_type", ["article", "ScholarlyArticle"])
+def test_representable_relations_become_references(resource_type: str) -> None:
     result = software_metadata_to_cff(
         SoftwareMetadata(
             title="Demo",
@@ -108,7 +111,7 @@ def test_representable_relations_become_references() -> None:
                 RelatedResource(
                     relation="cites",
                     title="A paper",
-                    resource_type="article",
+                    resource_type=resource_type,
                     identifier=Identifier(value="10.1234/paper", scheme="doi"),
                     creators=[person("Grace Hopper")],
                 )
@@ -116,6 +119,7 @@ def test_representable_relations_become_references() -> None:
         )
     )
     reference = result.value.references[0]
+    assert reference.type.value == "article"
     assert reference.title == "A paper"
     assert reference.doi == "10.1234/paper"
     assert reference.authors[0].given_names == "Ada"
@@ -187,8 +191,7 @@ def test_agent_and_license_losses_are_indexed() -> None:
         )
     )
     assert [issue.path for issue in result.issues] == [
-        "licenses[0]",
-        "licenses[2]",
+        "licenses",
         "creators[0].identifiers[1]",
         "creators[0].affiliations[0]",
         "creators[0].affiliations[0].identifier",

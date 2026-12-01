@@ -313,15 +313,29 @@ def _software_metadata_to_datacite(
         for note in value.release_notes
     )
     rights = []
+    if value.license_relationship or value.license_statement:
+        issues.append(
+            _issue(
+                "licenses",
+                "The DataCite rights list does not encode the overall licensing terms; retain the canonical record.",
+            )
+        )
     for index, item in enumerate(value.licenses):
-        if not item.identifier and not item.name and not item.url:
+        if (
+            not item.identifier
+            and not item.name
+            and not item.url
+            and not item.description
+        ):
             issues.append(
                 _issue(f"licenses[{index}]", "empty license is not representable")
             )
             continue
         rights.append(
             RightsListItem(
-                rights=item.name, rightsUri=item.url, rightsIdentifier=item.identifier
+                rights=": ".join(filter(None, (item.name, item.description))) or None,
+                rightsUri=item.url,
+                rightsIdentifier=item.identifier,
             )
         )
     identifiers = list(value.identifiers)

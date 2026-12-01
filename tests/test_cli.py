@@ -4,9 +4,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 import codemeticulous.skills as skills
+from codemeticulous import Cff, validate_document, validate_file
 from codemeticulous.cli import cli
 from codemeticulous.datacite.xml import DATACITE_NAMESPACE, XSI_NAMESPACE
 
@@ -38,6 +40,23 @@ def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
     assert json.loads(result.stdout)["title"] == "Tool"
     assert "author[0]:" in result.stderr
     assert "author[0]:" not in result.stdout
+
+
+def test_cli_codemeta_aliases_keep_their_version_behavior(tmp_path: Path) -> None:
+    source = tmp_path / "input.json"
+    source.write_text('{"name":"Tool","@type":"SoftwareSourceCode"}', encoding="utf-8")
+    runner = CliRunner()
+    for source_name, target_name in (
+        ("codemeta", "codemeta.json"),
+        ("codemeta.json", "codemeta"),
+    ):
+        args = ["convert", "--from", source_name, "--to", target_name, str(source)]
+        unversioned = runner.invoke(cli, args)
+        assert unversioned.exit_code == 2
+        assert "--version is required" in unversioned.output
+        versioned = runner.invoke(cli, [*args, "--version", "3.0"])
+        assert versioned.exit_code == 0, versioned.output
+        assert json.loads(versioned.stdout)["name"] == "Tool"
 
 
 def test_cli_requires_explicit_opt_out_for_unprovenanced_input() -> None:
@@ -89,8 +108,8 @@ def test_cli_accepts_canonical_software_metadata_input() -> None:
     assert json.loads(result.stdout)["title"] == "Tool"
 
 
-def test_cli_accepts_bom_encoded_structured_collection_input() -> None:
-    runner = CliRunner()
+@pytest.fixture
+def provenance_file(tmp_path: Path) -> Path:
     collection = {
         "metadata": {"title": "Tool"},
         "sources": [
@@ -116,26 +135,62 @@ def test_cli_accepts_bom_encoded_structured_collection_input() -> None:
             }
         ],
     }
-    with runner.isolated_filesystem():
-        with open("collection.json", "w", encoding="utf-8-sig") as file:
-            json.dump(collection, file)
+    path = tmp_path / "provenance.json"
+    path.write_text(json.dumps(collection), encoding="utf-8-sig")
+    return path
 
-        result = runner.invoke(
-            cli,
-            [
-                "convert",
-                "--from",
-                "collected-software-metadata",
-                "--to",
-                "software-metadata",
-                "--version",
-                "1",
-                "collection.json",
-            ],
-        )
 
-    assert result.exit_code == 0
-    assert json.loads(result.stdout)["title"] == "Tool"
+@pytest.mark.parametrize("destination", ["stdout", "dash", "new", "existing"])
+def test_cli_converts_provenance_to_separate_output(
+    provenance_file: Path, destination: str
+) -> None:
+    original = provenance_file.read_bytes()
+    output = provenance_file.with_name("metadata.json")
+    if destination == "existing":
+        output.write_bytes(b"old contents" * 1000)
+    args = ["convert", "-f", "collected-software-metadata", "-t", "software-metadata"]
+    args.extend(["--version", "1", str(provenance_file)])
+    if destination != "stdout":
+        args.extend(["-o", "-" if destination == "dash" else str(output)])
+
+    result = CliRunner().invoke(cli, args)
+
+    assert result.exit_code == 0, result.output
+    document = output.read_text(encoding="utf-8") if output.exists() else result.stdout
+    assert json.loads(document)["title"] == "Tool"
+    assert provenance_file.read_bytes() == original
+
+
+@pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
+def test_cli_refuses_to_overwrite_provenance(provenance_file: Path, alias: str) -> None:
+    original = provenance_file.read_bytes()
+    output = provenance_file.with_name("metadata.json")
+    if alias == "same":
+        output = provenance_file
+    elif alias == "symlink":
+        output.symlink_to(provenance_file)
+    else:
+        output.hardlink_to(provenance_file)
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "convert",
+            "-f",
+            "collected-software-metadata",
+            "-t",
+            "codemeta.json",
+            "--version",
+            "3.0",
+            "-o",
+            str(output),
+            str(provenance_file),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "--output refers to the provenance input" in result.stderr
+    assert provenance_file.read_bytes() == original
 
 
 def test_cli_validate_is_independent_of_conversion_targets() -> None:
@@ -158,6 +213,48 @@ def test_cli_validate_is_independent_of_conversion_targets() -> None:
 
     assert result.exit_code == 0
     assert "is valid codemeta 3.0 metadata" in result.stdout
+
+
+def test_cff_validation_rejects_duplicate_keywords(tmp_path: Path) -> None:
+    document = """cff-version: 1.2.0
+message: Please cite this software.
+title: RiverFlow
+authors:
+  - name: RiverFlow Team
+date-released: 2026-01-01
+keywords: [hydrology, hydrology]
+"""
+    path = tmp_path / "CITATION.cff"
+    path.write_text(document, encoding="utf-8")
+    args = [
+        "validate",
+        "--format",
+        "cff",
+        "--version",
+        "1.2.0",
+        "--report",
+        "jsonl",
+        str(path),
+    ]
+    runner = CliRunner()
+
+    result = runner.invoke(cli, args)
+
+    assert result.exit_code == 1
+    (finding,) = json.loads(result.stdout)["findings"]
+    assert (finding["check"], finding["pointer"], finding["keyword"]) == (
+        "cff-schema",
+        "/keywords",
+        "uniqueItems",
+    )
+    with pytest.raises(ValueError, match=r"/keywords: .*non-unique"):
+        validate_file(path, Cff())
+
+    corrected = document.replace("[hydrology, hydrology]", "[hydrology]")
+    path.write_text(corrected, encoding="utf-8")
+    assert runner.invoke(cli, args).exit_code == 0
+    validate_file(path, Cff())
+    validate_document(yaml.safe_load(corrected), Cff())
 
 
 def test_cli_convert_failure_is_nonzero() -> None:
@@ -531,6 +628,75 @@ def test_skill_install_requires_force_to_replace_its_path(
     assert (installed / "SKILL.md").is_file()
     assert not stale_file.exists()
     assert neighboring_file.read_text(encoding="utf-8") == "neighboring skill"
+
+
+@pytest.mark.parametrize("with_marker", [True, False], ids=["with-marker", "empty"])
+def test_unforced_install_preserves_concurrent_destination(
+    tmp_path: Path, monkeypatch, with_marker: bool
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    name = "research-software-metadata"
+    first = repository / ".agents/skills" / name
+    competing = repository / ".claude/skills" / name
+    marker = competing / "marker.txt"
+    check_destination = skills._check_destination
+    competing_stat = None
+
+    def create_competing_directory_after_check(destination: Path, force: bool) -> None:
+        nonlocal competing_stat
+        check_destination(destination, force)
+        if destination == competing and first.is_dir():
+            destination.mkdir()
+            competing_stat = destination.stat()
+            if with_marker:
+                marker.write_bytes(b"installed by another process")
+
+    monkeypatch.setattr(
+        skills, "_check_destination", create_competing_directory_after_check
+    )
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--agent", "all"])
+
+    assert result.exit_code == 1, result.output
+    assert "already exists" in result.output
+    assert competing_stat is not None
+    assert os.path.samestat(competing_stat, competing.stat())
+    if with_marker:
+        assert list(competing.iterdir()) == [marker]
+        assert marker.read_bytes() == b"installed by another process"
+    else:
+        assert list(competing.iterdir()) == []
+    assert list(first.parent.iterdir()) == []
+    assert list(competing.parent.iterdir()) == [competing]
+
+
+def test_skill_rollback_preserves_a_replaced_install(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    name = "research-software-metadata"
+    first = repository / ".agents/skills" / name
+    second = repository / ".claude/skills" / name
+    publish = skills._rename_noreplace
+
+    def replace_first_before_second_publish(source: Path, destination: Path) -> None:
+        if destination == second:
+            first.rename(tmp_path / "initial-install")
+            first.mkdir()
+            (first / "marker").write_bytes(b"replacement")
+            second.mkdir()
+        publish(source, destination)
+
+    monkeypatch.setattr(
+        skills, "_rename_noreplace", replace_first_before_second_publish
+    )
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--agent", "all"])
+
+    assert result.exit_code == 1, result.output
+    assert "already exists" in result.output
+    assert (first / "marker").read_bytes() == b"replacement"
+    assert second.is_dir()
 
 
 def test_skill_install_all_agents(tmp_path: Path, monkeypatch) -> None:

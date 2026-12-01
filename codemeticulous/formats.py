@@ -1,10 +1,33 @@
 from enum import Enum
+from typing import Literal
 
 
-class SourceFormat(Enum):
-    CODEMETA = "codemeta"
+class MetadataFormat(Enum):
+    CODEMETA = "codemeta.json"
     SOFTWARE_METADATA = "software-metadata"
     COLLECTED_SOFTWARE_METADATA = "collected-software-metadata"
+    CFF = "cff"
+    DATACITE_JSON = "datacite.json"
+    DATACITE_XML = "datacite.xml"
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        if self.value.endswith(".json"):
+            return self.value.removesuffix(".json"), self.value
+        return (self.value,)
+
+
+InputFormat = Literal[
+    MetadataFormat.CODEMETA,
+    MetadataFormat.SOFTWARE_METADATA,
+    MetadataFormat.COLLECTED_SOFTWARE_METADATA,
+]
+_INPUT_FORMATS: tuple[InputFormat, ...] = (
+    MetadataFormat.CODEMETA,
+    MetadataFormat.SOFTWARE_METADATA,
+    MetadataFormat.COLLECTED_SOFTWARE_METADATA,
+)
+SOURCE_FORMATS = {name: fmt for fmt in _INPUT_FORMATS for name in fmt.names}
 
 
 class SoftwareMetadataVersion(Enum):

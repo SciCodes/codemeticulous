@@ -24,7 +24,7 @@ Use the adapter and version from the registry table. Keep the same explicit
 version for conversion, serialization, and validation.
 
 ```console
-codemeticulous convert --from collected-software-metadata --to TARGET --version VERSION --output OUTPUT WORK/collection.json
+codemeticulous convert --from collected-software-metadata --to TARGET --version VERSION --output OUTPUT WORK/provenance.json
 codemeticulous validate --format TARGET --version VERSION OUTPUT
 ```
 
@@ -34,14 +34,14 @@ Python API equivalent:
 from codemeticulous import (
     DataCiteVersion,
     DataCiteXml,
-    SourceFormat,
+    MetadataFormat,
     convert,
     serialize,
     validate_document,
 )
 
 target = DataCiteXml(DataCiteVersion.V4_6)  # For a request for DataCite XML 4.6.
-result = convert(SourceFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
+result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
 document = serialize(result.value, target)
 validate_document(document, target)
 ```
@@ -58,8 +58,11 @@ Use target `codemeta.json`, version `3.0`, and an output such as
 Use target `cff`, version `1.2.0`, and output `OUTPUT/CITATION.cff`.
 The target requires a title and at least one author. Map the canonical
 `revision` to CFF `commit`; do not substitute a commit timestamp for
-`date-released`. CFF can serialize only one license, so collect every applicable
-license and report the converter's issue for each additional license. Canonical
+`date-released`. Keep every license in the canonical record. A CFF 1.2.0
+`license` array means the recipient can choose any listed SPDX license.
+Emit it only for an explicit choice covering the whole work. For unclear
+relationships, cumulative terms, or component-specific rules, omit the CFF
+license fields and report the source's written terms and location. Canonical
 `cites` relations become CFF references. Use `repository-code` for a source
 repository and avoid duplicating it into `repository` without distinct
 evidence. Email values must be plain addresses rather than Markdown links.

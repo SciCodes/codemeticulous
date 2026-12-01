@@ -32,3 +32,6 @@ List metadata that could not be established, including whether it is optional or
 ## Transformation and validation issues
 
 Include every `codemeticulous` issue path and message, plus any repair and revalidation performed. If generation failed, state the failing stage and leave no claim that an artifact validated.
+
+When licensing cannot be represented faithfully, give the source's written
+statement and its location so readers can consult the terms for the release.

@@ -17,21 +17,25 @@ The contract contains:
 Each field uses a canonical path such as `title`, `publisher.name`, or
 `creators[0].identifiers[0]`. Evidence records a normalized candidate value,
 its source ID, whether it was retrieved or inferred, and an optional source
-selector and raw value. Inferred evidence requires reasoning. Ambiguous fields
-remain unselected. Conflicting fields retain distinct candidates, select one,
-and name the authority rule.
+selector and raw value. Inferred evidence requires reasoning. Retain every
+candidate. For a retrieved or inferred field, each candidate's normalized
+value must agree with the canonical value. You may omit `selected_evidence` when there is one candidate
+or all agree. At least one candidate must support the stated acquisition method.
+An unresolved disagreement is ambiguous: leave the canonical field unpopulated.
+For a resolved disagreement, use `conflicting`, give the zero-based index in
+`selected_evidence`, and explain the choice in `authority_rule`.
 
 The validator rejects unknown source IDs, duplicate sources or field paths,
 invalid selections, selected evidence that differs from `SoftwareMetadata`,
 populated fields marked missing, and populated canonical values without
-selected provenance.
+supporting evidence.
 Object evidence may omit default-valued members or state their defaults
 explicitly, such as a null identifier scheme or an empty list of given names.
 
 ```python
 from codemeticulous import (
     CodeMetaJson,
-    SourceFormat,
+    MetadataFormat,
     collection_json_schema,
     convert,
     validate_collection,
@@ -41,14 +45,15 @@ schema = collection_json_schema()
 collected = validate_collection(provider_output)
 
 result = convert(
-    SourceFormat.COLLECTED_SOFTWARE_METADATA,
+    MetadataFormat.COLLECTED_SOFTWARE_METADATA,
     CodeMetaJson(),
     collected,
 )
 ```
 
 Do not add provenance fields to a target artifact. Preserve the validated
-collection as a sidecar or execution result. Agent workflows must pass the
-complete collection to conversion so contract validation cannot be bypassed.
+collection as `provenance.json` when writing a sidecar, or retain it as an
+execution result. Agent workflows must pass the complete collection to
+conversion so contract validation cannot be bypassed.
 Direct `software-metadata` input remains available for trusted non-agent
 library callers.

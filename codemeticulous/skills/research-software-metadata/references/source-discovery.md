@@ -37,7 +37,13 @@ Authority is field-specific rather than a single global ranking:
 - DOI, registered publisher, deposit publication year: DOI registration/deposit record.
 - release version, release date, source repository, programming language: tagged release and owner-maintained repository.
 - creators and preferred citation: version-matched `CITATION.cff`, archival deposit, or explicit citation guidance; report disagreements in names or order.
-- license: license file or package metadata at the requested revision; do not infer a license from repository visibility.
+- license: use the license file or package metadata at the requested revision.
+  Keep every license. Set `license_relationship` to `OR` or `AND` only when
+  the source explicitly establishes that relationship for the whole list.
+  Preserve the original expression or prose in `license_statement` and cite
+  its location. A bare CodeMeta array or several license files establishes
+  no operator. For mixed or component-specific terms, retain the wording and
+  leave the relationship unset.
 - description and keywords: owner-maintained structured metadata, then project documentation.
 
 A branch name is a software version only when owner-maintained documentation

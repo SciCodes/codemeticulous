@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import ClassVar, Generic, TypeVar
+from typing import Any, ClassVar, Generic, TypeVar
 
 import yaml
 from pydantic import BaseModel
@@ -20,6 +20,7 @@ from codemeticulous.formats import (
     CffVersion,
     CodeMetaVersion,
     DataCiteVersion,
+    MetadataFormat,
     SoftwareMetadataVersion,
 )
 from codemeticulous.models import SoftwareMetadata
@@ -44,7 +45,7 @@ class Target(ABC, Generic[ModelT]):
 
 @dataclass(frozen=True)
 class SoftwareMetadataJson(Target[SoftwareMetadata]):
-    name = "software-metadata"
+    name = MetadataFormat.SOFTWARE_METADATA.value
     model = SoftwareMetadata
     version = SoftwareMetadataVersion.V1
 
@@ -54,7 +55,7 @@ class SoftwareMetadataJson(Target[SoftwareMetadata]):
 
 @dataclass(frozen=True)
 class CodeMetaJson(Target[CodeMetaV3]):
-    name = "codemeta.json"
+    name = MetadataFormat.CODEMETA.value
     model = CodeMetaV3
     version = CodeMetaVersion.V3_0
 
@@ -64,7 +65,7 @@ class CodeMetaJson(Target[CodeMetaV3]):
 
 @dataclass(frozen=True)
 class Cff(Target[CitationFileFormat]):
-    name = "cff"
+    name = MetadataFormat.CFF.value
     model = CitationFileFormat
     version = CffVersion.V1_2_0
 
@@ -87,13 +88,13 @@ class _DataCiteTarget(Target[DataCite]):
 
 @dataclass(frozen=True)
 class DataCiteJson(_DataCiteTarget):
-    name = "datacite.json"
+    name = MetadataFormat.DATACITE_JSON.value
     version = DataCiteVersion.V4_6
 
 
 @dataclass(frozen=True)
 class DataCiteXml(_DataCiteTarget):
-    name = "datacite.xml"
+    name = MetadataFormat.DATACITE_XML.value
     version: DataCiteVersion
 
     def __post_init__(self) -> None:
@@ -102,3 +103,16 @@ class DataCiteXml(_DataCiteTarget):
 
     def _serialize(self, value: DataCite) -> str:
         return to_datacite_xml(value, self.version)
+
+
+MODEL_TARGETS: dict[MetadataFormat, Target[Any]] = {
+    MetadataFormat.SOFTWARE_METADATA: SoftwareMetadataJson(),
+    MetadataFormat.CODEMETA: CodeMetaJson(),
+    MetadataFormat.CFF: Cff(),
+    MetadataFormat.DATACITE_JSON: DataCiteJson(),
+}
+TARGET_FORMATS = {
+    name: fmt
+    for fmt in (*MODEL_TARGETS, MetadataFormat.DATACITE_XML)
+    for name in fmt.names
+}

@@ -72,7 +72,10 @@ class FieldCollection(_CollectionModel):
     path: str = Field(min_length=1)
     status: CollectionStatus
     evidence: tuple[Evidence, ...] = ()
-    selected_evidence: int | None = None
+    selected_evidence: int | None = Field(
+        default=None,
+        description="Zero-based evidence index. Required when resolving a conflict, optional when values agree.",
+    )
     authority_rule: str | None = None
 
     @model_validator(mode="after")
@@ -96,25 +99,30 @@ class FieldCollection(_CollectionModel):
         if self.status == "ambiguous" and self.selected_evidence is not None:
             raise ValueError("ambiguous fields cannot select evidence")
 
-        if self.status in {"retrieved", "inferred", "conflicting"}:
-            if self.selected_evidence is None:
-                raise ValueError(f"{self.status} fields require selected evidence")
-
-        if self.selected_evidence is not None and self.status in {
-            "retrieved",
-            "inferred",
-        }:
-            if self.evidence[self.selected_evidence].acquisition != self.status:
-                raise ValueError(
-                    f"{self.status} fields must select {self.status} evidence"
-                )
+        supporting = self.evidence
+        if self.selected_evidence is not None:
+            supporting = (self.evidence[self.selected_evidence],)
+        if self.status in {"retrieved", "inferred"}:
+            if not any(item.acquisition == self.status for item in supporting):
+                raise ValueError(f"{self.status} fields require {self.status} evidence")
 
         if self.status == "conflicting":
+            if self.selected_evidence is None:
+                raise ValueError("conflicting fields require selected evidence")
             distinct_values = {_json_key(item.value) for item in self.evidence}
             if len(distinct_values) < 2:
                 raise ValueError("conflicting fields require distinct candidate values")
             if not (self.authority_rule and self.authority_rule.strip()):
                 raise ValueError("conflicting fields require an authority rule")
+
+        if (
+            self.path in {"license_relationship", "license_statement"}
+            and self.status != "ambiguous"
+        ):
+            if self.status == "inferred" or not any(
+                item.acquisition == "retrieved" for item in supporting
+            ):
+                raise ValueError(f"{self.path} requires an explicit source declaration")
 
         return self
 
@@ -143,7 +151,7 @@ class CollectedSoftwareMetadata(_CollectionModel):
         )
         complete_metadata = self.metadata.model_dump(mode="json")
 
-        selected_paths: list[str] = []
+        supported_paths: list[str] = []
         for field in self.fields:
             unknown_sources = {
                 item.source_id
@@ -164,7 +172,7 @@ class CollectedSoftwareMetadata(_CollectionModel):
                     )
                 continue
 
-            if field.selected_evidence is None:
+            if field.status == "ambiguous":
                 if canonical_value not in (_MISSING, None, "", [], {}):
                     raise ValueError(
                         f"unselected field {field.path} is populated in SoftwareMetadata"
@@ -175,29 +183,37 @@ class CollectedSoftwareMetadata(_CollectionModel):
                 raise ValueError(
                     f"selected field {field.path} does not exist in SoftwareMetadata"
                 )
-            selected_value = field.evidence[field.selected_evidence].value
             complete_value = _resolve_path(complete_metadata, field.path)
-            if not _matches_evidence(selected_value, canonical_value, complete_value):
+            matches = [
+                _matches_evidence(item.value, canonical_value, complete_value)
+                for item in field.evidence
+            ]
+            if (
+                field.selected_evidence is not None
+                and not matches[field.selected_evidence]
+            ):
                 raise ValueError(
                     f"selected evidence for {field.path} does not match SoftwareMetadata"
                 )
-            if field.status == "conflicting" and all(
-                _matches_evidence(item.value, canonical_value, complete_value)
-                for item in field.evidence
-            ):
+            if field.status == "conflicting" and all(matches):
                 raise ValueError(
                     f"conflicting fields require distinct candidate values: {field.path}"
                 )
-            selected_paths.append(field.path)
+            if field.status != "conflicting" and not all(matches):
+                raise ValueError(
+                    f"evidence for {field.path} does not match SoftwareMetadata; "
+                    "resolving a disagreement requires conflicting status"
+                )
+            supported_paths.append(field.path)
 
         uncovered = sorted(
             path
             for path in _leaf_paths(populated_metadata)
-            if not any(_path_covers(selected, path) for selected in selected_paths)
+            if not any(_path_covers(supported, path) for supported in supported_paths)
         )
         if uncovered:
             raise ValueError(
-                "populated SoftwareMetadata fields lack selected provenance: "
+                "populated SoftwareMetadata fields lack supporting evidence: "
                 + ", ".join(uncovered)
             )
         return self

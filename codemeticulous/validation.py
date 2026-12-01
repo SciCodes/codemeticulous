@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
+from functools import cache
+from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
 
 import yaml
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft7Validator, Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError, ValidationError as SchemaValidationError
 from pydantic import BaseModel, ValidationError
 from referencing import Registry, Resource
@@ -90,16 +92,18 @@ def _pointer(path: Iterable[str | int]) -> str:
     )
 
 
-def schema_finding(error: SchemaValidationError) -> Finding:
+def schema_finding(
+    error: SchemaValidationError, check: str = "community-schema"
+) -> Finding:
     finding: Finding = {
-        "check": "community-schema",
+        "check": check,
         "pointer": _pointer(error.absolute_path),
         "message": error.message,
     }
     if isinstance(error.validator, str):
         finding["keyword"] = error.validator
     if error.context:
-        finding["details"] = [schema_finding(child) for child in error.context]
+        finding["details"] = [schema_finding(child, check) for child in error.context]
     return finding
 
 
@@ -139,6 +143,33 @@ def model_findings(model: type[BaseModel], data: object) -> list[Finding]:
     return []
 
 
+class _CffLoader(yaml.SafeLoader):
+    """Keep YAML timestamps as strings for the CFF JSON Schema."""
+
+
+_CffLoader.add_constructor(
+    "tag:yaml.org,2002:timestamp",
+    yaml.SafeLoader.yaml_constructors["tag:yaml.org,2002:str"],
+)
+
+
+def load_cff_document(document: str | bytes | Mapping[str, object]) -> object:
+    if isinstance(document, Mapping):
+        # Mappings from safe_load may already contain Python dates, even in references.
+        document = yaml.safe_dump(dict(document))
+    return yaml.load(document, Loader=_CffLoader)
+
+
+@cache
+def cff_validator() -> Draft7Validator:
+    resource = files("codemeticulous.cff").joinpath("schemas", "1.2.0", "schema.json")
+    return Draft7Validator(
+        json.loads(resource.read_text(encoding="utf-8")),
+        format_checker=FormatChecker(formats=("date", "uri")),
+        registry=Registry(),
+    )
+
+
 def validate_document(
     document: str | bytes | Mapping[str, object], target: Target[ModelT]
 ) -> None:
@@ -151,14 +182,26 @@ def validate_document(
         return
 
     try:
+        if isinstance(target, Cff):
+            cff_validator().validate(load_cff_document(document))
+            return
         if isinstance(document, Mapping):
             data = dict(document)
-        elif isinstance(target, Cff):
-            data = yaml.safe_load(document)
         else:
             data = json.loads(document, parse_constant=_reject_json_constant)
         target.model.model_validate(data)
-    except (json.JSONDecodeError, yaml.YAMLError, ValidationError, TypeError) as exc:
+    except SchemaValidationError as exc:
+        path = _pointer(exc.absolute_path) or "(root)"
+        raise ValueError(
+            f"Invalid {target.name} {target.version.value} document at {path}: {exc.message}"
+        ) from exc
+    except (
+        json.JSONDecodeError,
+        yaml.YAMLError,
+        ValidationError,
+        TypeError,
+        RecursionError,
+    ) as exc:
         raise ValueError(
             f"Invalid {target.name} {target.version.value} document: {exc}"
         ) from exc

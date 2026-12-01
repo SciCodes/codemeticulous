@@ -49,12 +49,12 @@ image from a local checkout, run `docker build -t codemeticulous:local .`.
 ## Python API
 
 ```python
-from codemeticulous import Cff, SourceFormat, convert, serialize, validate_document
+from codemeticulous import Cff, MetadataFormat, convert, serialize, validate_document
 
 target = Cff()
 
 result = convert(
-    SourceFormat.CODEMETA,
+    MetadataFormat.CODEMETA,
     target,
     {
         "@type": "SoftwareSourceCode",
@@ -70,12 +70,16 @@ for issue in result.issues:
     print(issue.path, issue.message)
 ```
 
-The Python API takes a `SourceFormat` enum and a typed target. `Cff()` selects
+Use a `MetadataFormat` enum and a typed target for a precise return type. `Cff()` selects
 CFF 1.2.0, `CodeMetaJson()` selects CodeMeta 3.0, and `SoftwareMetadataJson()`
 selects the canonical model's version 1. `DataCiteJson()` uses the DataCite 4.6
 JSON model. For XML, choose a `DataCiteVersion` when constructing
 `DataCiteXml`. Reuse the target for conversion, serialization, and validation.
-The CLI accepts format names and versions as strings.
+For names read from configuration, use two strings, for example
+`convert(source_format="codemeta", target="cff", source_data=data)`. This form
+accepts the CLI's source names and fixed-version target names. `"datacite"`
+selects DataCite JSON. Unknown names and mixed string/typed arguments raise
+`ConversionError` before metadata processing. Use the typed form for DataCite XML.
 
 Source validation and target model construction failures raise `ConversionError`.
 Issues are warnings: they do not make a successful conversion fail.
@@ -96,7 +100,7 @@ collection without depending on a particular LLM SDK:
 from codemeticulous import (
     DataCiteVersion,
     DataCiteXml,
-    SourceFormat,
+    MetadataFormat,
     collection_json_schema,
     convert,
     validate_collection,
@@ -106,14 +110,17 @@ schema = collection_json_schema()  # Supply this to a structured-output provider
 collected = validate_collection(provider_output)
 
 target = DataCiteXml(DataCiteVersion.V4_6)
-result = convert(SourceFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
+result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
 ```
 
-The collection contract requires selected evidence for every populated
+The collection contract requires supporting evidence for every populated
 `SoftwareMetadata` field and preserves retrieved, inferred, ambiguous,
 conflicting, and missing classifications separately from target serialization.
+Keep all agreeing sources in `evidence`. Only a resolved disagreement requires
+`selected_evidence` and an `authority_rule`.
 Passing the complete contract as `collected-software-metadata` validates that
-boundary again immediately before conversion.
+boundary again immediately before conversion. Save the collection as
+`provenance.json` and give the generated artifact a separate output path.
 The CLI requires an explicit `--allow-unprovenanced` opt-out before it accepts
 raw `software-metadata`; the Python API retains direct canonical input for
 trusted library callers.
@@ -136,6 +143,15 @@ Conversion issues are printed to stderr while the target document is printed
 to stdout. Invalid input, unsupported directions, validation failures, and
 serialization failures exit nonzero. `validate` is independent of conversion
 and supports format-specific validation for CodeMeta, CFF, and DataCite.
+The CLI and Python validators check CFF documents offline against the bundled
+CFF 1.2.0 JSON Schema.
+
+The canonical record keeps all licenses and can retain the source wording in
+`license_statement`. Set `license_relationship` to `OR` only when the source
+offers a choice for the whole work. CFF then lists the alternatives if all
+have identifiers supported by its schema. With a bare list, cumulative terms,
+or component-specific licensing, the converter omits the CFF license fields
+and warns so the written terms can be reported.
 
 To apply a community JSON Schema to one or more CodeMeta files:
 
@@ -187,6 +203,9 @@ uv run codemeticulous skill install research-software-metadata --agent all
 | All supported agents | `--agent all` | `.agents/skills` and `.claude/skills` |
 
 Skill destinations must resolve to their listed paths inside the checkout.
+An install without `--force` requires filesystem support for an atomic
+no-replace rename. If another install creates the directory first, its copy wins
+and the competing command reports that the destination already exists.
 
 ## Tests
 

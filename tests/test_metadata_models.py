@@ -145,6 +145,76 @@ def test_collection_schema_is_provider_neutral() -> None:
     assert {"metadata", "sources", "fields"} <= set(schema["properties"])
 
 
+def test_agreeing_sources_need_no_selection() -> None:
+    archive = SOURCE.model_copy(update={"id": "archive"})
+    fields = (
+        FieldCollection(
+            path="title",
+            status="retrieved",
+            evidence=tuple(
+                Evidence(source_id=source.id, acquisition="retrieved", value="Tool")
+                for source in (SOURCE, archive)
+            ),
+        ),
+        FieldCollection(
+            path="publication_year",
+            status="inferred",
+            evidence=(
+                Evidence(
+                    source_id="release",
+                    acquisition="inferred",
+                    value=2026,
+                    reasoning="Year of the release date",
+                ),
+            ),
+        ),
+    )
+    collection = CollectedSoftwareMetadata(
+        metadata=SoftwareMetadata(title="Tool", publication_year=2026),
+        sources=(SOURCE, archive),
+        fields=fields,
+    )
+    assert validate_collection(collection).fields == fields
+    assert all(field.selected_evidence is None for field in fields)
+
+
+@pytest.mark.parametrize("selection", [None, 0])
+def test_disagreement_cannot_be_labeled_retrieved(selection: int | None) -> None:
+    with pytest.raises(ValidationError, match="resolving a disagreement"):
+        CollectedSoftwareMetadata(
+            metadata=SoftwareMetadata(title="Tool"),
+            sources=(SOURCE,),
+            fields=(
+                FieldCollection(
+                    path="title",
+                    status="retrieved",
+                    evidence=tuple(
+                        Evidence(
+                            source_id="release", acquisition="retrieved", value=value
+                        )
+                        for value in ("Tool", "Different title")
+                    ),
+                    selected_evidence=selection,
+                ),
+            ),
+        )
+
+
+def test_resolved_disagreement_requires_selection() -> None:
+    with pytest.raises(
+        ValidationError, match="conflicting fields require selected evidence"
+    ):
+        FieldCollection(
+            path="title",
+            status="conflicting",
+            evidence=tuple(
+                Evidence(source_id="release", acquisition="retrieved", value=value)
+                for value in ("Tool", "Different title")
+            ),
+            authority_rule="Use the title on the tagged release",
+        )
+
+
 def test_inferred_evidence_requires_reasoning() -> None:
     with pytest.raises(ValidationError, match="inferred evidence requires reasoning"):
         Evidence(
@@ -152,6 +222,28 @@ def test_inferred_evidence_requires_reasoning() -> None:
             value=2026,
             acquisition="inferred",
             raw_value="2026-10-19",
+        )
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [("license_relationship", "OR"), ("license_statement", "MIT OR BSD-3-Clause")],
+)
+def test_license_terms_require_retrieved_evidence(path: str, value: str) -> None:
+    with pytest.raises(
+        ValidationError, match="requires an explicit source declaration"
+    ):
+        FieldCollection(
+            path=path,
+            status="inferred",
+            evidence=(
+                Evidence(
+                    source_id="release",
+                    value=value,
+                    acquisition="inferred",
+                    reasoning="The repository contains two license files",
+                ),
+            ),
         )
 
 
@@ -354,3 +446,12 @@ def test_conversion_result_and_issue_are_immutable() -> None:
         issue.message = "changed"
     with pytest.raises(ValidationError):
         result.value = SoftwareMetadata(title="Other")
+
+
+def test_canonical_agent_rejects_non_plain_email() -> None:
+    with pytest.raises(ValidationError, match="plain email address"):
+        Agent(
+            kind="person",
+            name="A",
+            email="[person@example.org](mailto:person@example.org)",
+        )

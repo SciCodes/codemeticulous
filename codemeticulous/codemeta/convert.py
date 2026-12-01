@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Any
 
@@ -17,6 +18,7 @@ from pydantic_codemeta import (
 from codemeticulous.codemeta.models import CodeMetaV3
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
 from codemeticulous.identifiers import doi_comparison_key, normalize_doi
+from codemeticulous.licenses import parse_license_expression
 from codemeticulous.models import (
     Agent,
     Affiliation,
@@ -312,7 +314,14 @@ def _licenses(value: Any, issues: list[ConversionIssue]) -> list[License]:
     result = []
     for index, item in enumerate(_items(value)):
         if isinstance(item, str):
-            result.append(License(url=item))
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*:\S+", item):
+                result.append(License(url=item))
+            else:
+                expression = parse_license_expression(item)
+                if expression and len(expression[1]) == 1:
+                    result.append(License(identifier=expression[1][0]))
+                else:
+                    result.append(License(name=item))
         elif isinstance(item, CreativeWork):
             identifier = _source_identifier(
                 item.identifier, f"license[{index}].identifier", issues
@@ -321,7 +330,9 @@ def _licenses(value: Any, issues: list[ConversionIssue]) -> list[License]:
                 License(
                     identifier=identifier.value if identifier else None,
                     name=item.name,
-                    url=_source_url(item.url, f"license[{index}].url", issues),
+                    url=_source_url(item.url, f"license[{index}].url", issues)
+                    or item.id,
+                    description=item.description,
                 )
             )
         else:
@@ -369,6 +380,23 @@ def codemeta_to_software_metadata(
                 for i in range(1, len(publisher_values))
             )
 
+    licenses = _licenses(data.license, issues)
+    relationship = None
+    statement = None
+    if len(licenses) == 1:
+        item = licenses[0]
+        # Split a standalone expression. Keep annotated license documents intact.
+        candidate = item.identifier or item.name
+        expression = parse_license_expression(candidate)
+        if (
+            expression
+            and len(expression[1]) > 1
+            and not (item.url or item.description or (item.name and item.identifier))
+        ):
+            relationship, identifiers = expression
+            licenses = [License(identifier=identifier) for identifier in identifiers]
+            statement = candidate
+
     metadata = SoftwareMetadata(
         title=data.name,
         description=data.description,
@@ -388,7 +416,9 @@ def codemeta_to_software_metadata(
         download_url=_source_url(data.download_url, "downloadUrl", issues),
         identifiers=_source_identifiers(data.identifier, "identifier", issues),
         keywords=[str(item) for item in _items(data.keywords)],
-        licenses=_licenses(data.license, issues),
+        licenses=licenses,
+        license_relationship=relationship,
+        license_statement=statement,
         programming_languages=[
             getattr(item, "name", str(item))
             for item in _items(data.programming_language)
@@ -584,9 +614,21 @@ def software_metadata_to_codemeta(
         for item in data.identifiers
     ] or None
     payload["license"] = [
-        CreativeWork(name=item.name, identifier=item.identifier, url=item.url)
+        CreativeWork(
+            name=item.name,
+            identifier=item.identifier,
+            url=item.url,
+            description=item.description,
+        )
         for item in data.licenses
     ] or None
+    if data.license_relationship or data.license_statement:
+        issues.append(
+            _issue(
+                "licenses",
+                "CodeMeta license values do not encode the overall licensing terms; retain the canonical record.",
+            )
+        )
 
     relation_values: dict[str, list[Any]] = {}
     for relation_index, resource in enumerate(data.relations):

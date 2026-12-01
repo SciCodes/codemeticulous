@@ -3,6 +3,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic_codemeta import CodeMetaV3
 
 from codemeticulous import convert as public_convert
@@ -13,7 +14,7 @@ from codemeticulous import (
     DataCiteVersion,
     DataCiteXml,
     SoftwareMetadataJson,
-    SourceFormat,
+    MetadataFormat,
     serialize,
     validate_document,
     validate_file,
@@ -58,6 +59,131 @@ CODEMETA = {
 }
 
 
+@pytest.mark.parametrize(
+    ("source_licenses", "relationship", "expected_license", "warning"),
+    [
+        ("MIT OR Apache-2.0", "OR", ["MIT", "Apache-2.0"], None),
+        (
+            [
+                "https://spdx.org/licenses/MIT",
+                "https://spdx.org/licenses/Apache-2.0.html",
+            ],
+            None,
+            None,
+            "relationship between the licenses is unclear",
+        ),
+        ("MIT AND Apache-2.0", "AND", None, "source requires AND"),
+        (
+            "(MIT OR Apache-2.0) AND BSD-3-Clause",
+            None,
+            None,
+            "combination of AND and OR",
+        ),
+        ("MIT OR LicenseRef-Custom", "OR", None, "no CFF 1.2.0 SPDX identifier"),
+    ],
+)
+def test_cff_preserves_only_explicit_license_alternatives(
+    source_licenses, relationship, expected_license, warning
+) -> None:
+    source = {**CODEMETA, "license": source_licenses}
+    canonical = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), source).value
+    assert canonical.license_relationship == relationship
+    if isinstance(source_licenses, str):
+        assert canonical.license_statement == source_licenses
+        assert [item.identifier for item in canonical.licenses] == [
+            token
+            for token in source_licenses.replace("(", "").replace(")", "").split()
+            if token not in {"AND", "OR"}
+        ]
+    else:
+        assert [item.url for item in canonical.licenses] == source_licenses
+
+    result = convert(MetadataFormat.CODEMETA, Cff(), source)
+    document = serialize(result.value, Cff())
+    validate_document(document, Cff())
+    cff = yaml.safe_load(document)
+    assert cff.get("license") == expected_license
+    assert "license-url" not in cff
+    messages = [
+        issue.message for issue in result.issues if issue.path.startswith("license")
+    ]
+    if warning:
+        assert any(warning in message for message in messages)
+    else:
+        assert messages == []
+
+
+@pytest.mark.parametrize("relationship", [None, "OR"])
+def test_collected_license_terms_require_an_explicit_choice(relationship) -> None:
+    metadata = {
+        "title": "Tool",
+        "creators": [{"kind": "organization", "name": "Lab"}],
+        "licenses": [
+            {"identifier": "MIT"},
+            {"url": "https://spdx.org/licenses/Apache-2.0.html"},
+        ],
+        "license_statement": "See the component-specific terms in LICENSE.",
+    }
+    if relationship:
+        metadata["license_relationship"] = relationship
+        metadata["license_statement"] = (
+            "You may choose either license for the whole project."
+        )
+    collection = {
+        "metadata": metadata,
+        "sources": [
+            {
+                "id": "notice",
+                "uri": "https://example.org/LICENSE",
+                "kind": "license",
+                "retrieved_at": "2026-01-01T00:00:00Z",
+            }
+        ],
+        "fields": [
+            {
+                "path": key,
+                "status": "retrieved",
+                "evidence": [
+                    {"source_id": "notice", "acquisition": "retrieved", "value": value}
+                ],
+            }
+            for key, value in metadata.items()
+        ],
+    }
+    canonical = convert(
+        MetadataFormat.COLLECTED_SOFTWARE_METADATA, SoftwareMetadataJson(), collection
+    ).value
+    assert canonical.license_statement == metadata["license_statement"]
+    assert len(canonical.licenses) == 2
+    result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, Cff(), collection)
+    cff = yaml.safe_load(serialize(result.value, Cff()))
+    if relationship:
+        assert cff["license"] == ["MIT", "Apache-2.0"]
+    else:
+        assert "license" not in cff and "license-url" not in cff
+        assert any(
+            "written licensing terms" in issue.message for issue in result.issues
+        )
+
+
+def test_license_document_retains_written_component_terms() -> None:
+    license_doc = {
+        "@type": "CreativeWork",
+        "url": "https://example.org/LICENSE",
+        "description": "The engine and examples have different terms; see each directory.",
+    }
+    source = {**CODEMETA, "license": [license_doc, "https://spdx.org/licenses/MIT"]}
+    canonical = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), source).value
+    assert canonical.licenses[0].description == license_doc["description"]
+    assert canonical.licenses[0].url == license_doc["url"]
+    assert canonical.licenses[1].url == source["license"][1]
+    assert canonical.license_relationship is None
+    result = convert(MetadataFormat.SOFTWARE_METADATA, Cff(), canonical)
+    assert result.value.license is None
+    assert result.value.license_url is None
+    assert any("written licensing terms" in issue.message for issue in result.issues)
+
+
 def test_serialize_checks_the_software_metadata_model() -> None:
     with pytest.raises(ConversionError, match="requires SoftwareMetadata"):
         serialize(RegisteredCodeMetaV3(name="Tool"), SoftwareMetadataJson())
@@ -79,7 +205,7 @@ def test_standard_registry_uses_implemented_adapters() -> None:
 
 def test_codemeta_json_serializes_and_validates_explicit_version() -> None:
     result = convert(
-        SourceFormat.CODEMETA,
+        MetadataFormat.CODEMETA,
         CodeMetaJson(),
         CODEMETA,
     )
@@ -99,16 +225,37 @@ def test_codemeta_doi_prefix_converts_to_valid_cff() -> None:
         "identifier": "doi:10.1234/alternate",
     }
 
-    result = convert(SourceFormat.CODEMETA, Cff(), source)
+    result = convert(MetadataFormat.CODEMETA, Cff(), source)
     document = serialize(result.value, Cff())
     validate_document(document, Cff())
 
     assert result.value.doi == "10.1234/alternate"
 
 
+def test_bare_spdx_license_survives_codemeta_conversion() -> None:
+    source = {**CODEMETA, "license": "MIT"}
+    canonical = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), source).value
+    assert canonical.licenses[0].identifier == "MIT"
+    assert canonical.licenses[0].url is None
+
+    result = convert(MetadataFormat.CODEMETA, DataCiteJson(), source)
+    assert result.value.rightsList[0].rightsIdentifier == "MIT"
+
+
+@pytest.mark.parametrize("statement, expected", [("MIT", "MIT"), ("ISC", None)])
+def test_single_spdx_statement_must_agree_with_license(statement, expected) -> None:
+    source = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), CODEMETA).value
+    source.license_statement = statement
+    result = convert(MetadataFormat.SOFTWARE_METADATA, Cff(), source)
+    assert json.loads(result.value.model_dump_json()).get("license") == expected
+    assert any(i.path == "license_statement" for i in result.issues) == (
+        expected is None
+    )
+
+
 def test_datacite_json_target_serializes_and_validates_json(tmp_path: Path) -> None:
     target = DataCiteJson()
-    result = convert(SourceFormat.CODEMETA, target, CODEMETA)
+    result = convert(MetadataFormat.CODEMETA, target, CODEMETA)
     path = tmp_path / "datacite.json"
     path.write_text(serialize(result.value, target), encoding="utf-8")
 
@@ -131,7 +278,7 @@ def test_warns_about_distinct_codemeta_dois(
     identifier: str | dict[str, str], warns: bool
 ) -> None:
     result = convert(
-        SourceFormat.CODEMETA,
+        MetadataFormat.CODEMETA,
         DataCiteXml(DataCiteVersion.V4_6),
         {**CODEMETA, "identifier": identifier},
     )
@@ -161,7 +308,7 @@ def test_datacite_omits_an_alternate_matching_the_primary_doi(
 ) -> None:
     target = DataCiteXml(DataCiteVersion.V4_6)
     result = convert(
-        SourceFormat.CODEMETA,
+        MetadataFormat.CODEMETA,
         target,
         {**CODEMETA, "@id": node_id, "identifier": identifier},
     )
@@ -182,7 +329,7 @@ def test_datacite_xml_serializes_and_validates_against_xsd(
     version: DataCiteVersion,
 ) -> None:
     target = DataCiteXml(version)
-    result = convert(SourceFormat.CODEMETA, target, CODEMETA)
+    result = convert(MetadataFormat.CODEMETA, target, CODEMETA)
 
     document = serialize(result.value, target)
     validate_document(document, target)
@@ -208,10 +355,10 @@ def test_datacite_xsd_uses_packaged_schema_resource(version: DataCiteVersion) ->
 
 def test_datacite_versions_produce_distinct_documents() -> None:
     result_45 = convert(
-        SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_5), CODEMETA
+        MetadataFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_5), CODEMETA
     )
     result_46 = convert(
-        SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), CODEMETA
+        MetadataFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), CODEMETA
     )
 
     xml_45 = serialize(result_45.value, DataCiteXml(DataCiteVersion.V4_5))
@@ -225,7 +372,9 @@ def test_datacite_versions_produce_distinct_documents() -> None:
 def test_datacite_schema_location_pairs_namespace_with_requested_version() -> None:
     schema_45 = "https://schema.datacite.org/meta/kernel-4.5/metadata.xsd"
     schema_46 = "https://schema.datacite.org/meta/kernel-4.6/metadata.xsd"
-    result = convert(SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_5), CODEMETA)
+    result = convert(
+        MetadataFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_5), CODEMETA
+    )
     document = serialize(result.value, DataCiteXml(DataCiteVersion.V4_5))
     document = document.replace(
         f'{DATACITE_NAMESPACE} {schema_45}"',
@@ -244,7 +393,9 @@ def test_datacite_schema_location_pairs_namespace_with_requested_version() -> No
 
 
 def test_datacite_46_specific_values_are_rejected_by_45() -> None:
-    result = convert(SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), CODEMETA)
+    result = convert(
+        MetadataFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), CODEMETA
+    )
     record = result.value.model_copy(
         update={
             "relatedIdentifiers": [
@@ -272,7 +423,7 @@ def test_datacite_xml_refuses_to_fabricate_missing_identifier() -> None:
     source = dict(CODEMETA)
     source.pop("@id")
     source.pop("identifier")
-    result = convert(SourceFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), source)
+    result = convert(MetadataFormat.CODEMETA, DataCiteXml(DataCiteVersion.V4_6), source)
 
     with pytest.raises(ConversionError, match="requires a DOI identifier"):
         serialize(result.value, DataCiteXml(DataCiteVersion.V4_6))
@@ -282,9 +433,69 @@ def test_top_level_convert_is_callable() -> None:
     assert public_convert is convert
 
 
+@pytest.mark.parametrize(
+    ("name", "target"),
+    [
+        ("software-metadata", SoftwareMetadataJson()),
+        ("codemeta", CodeMetaJson()),
+        ("codemeta.json", CodeMetaJson()),
+        ("cff", Cff()),
+        ("datacite", DataCiteJson()),
+        ("datacite.json", DataCiteJson()),
+    ],
+)
+def test_convert_with_format_names_matches_typed_result(name, target) -> None:
+    expected = convert(MetadataFormat.CODEMETA, target, CODEMETA)
+    assert public_convert("codemeta", name, CODEMETA) == expected
+    assert (
+        public_convert(source_format="codemeta.json", target=name, source_data=CODEMETA)
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "error"),
+    [
+        ("unknown", "cff", "Unsupported source format"),
+        ("cff", "codemeta", "Unsupported source format"),
+        (MetadataFormat.DATACITE_JSON, Cff(), "Unsupported source format"),
+        ("codemeta", "unknown", "Unsupported target format"),
+        ("codemeta", "collected-software-metadata", "Unsupported target format"),
+        ("codemeta", "datacite.xml", "requires a versioned DataCiteXml"),
+        ("codemeta", Cff(), "Pass two format names"),
+        (MetadataFormat.CODEMETA, "cff", "Pass two format names"),
+    ],
+)
+def test_convert_checks_formats_before_invalid_source_data(
+    source, target, error
+) -> None:
+    with pytest.raises(ConversionError, match=error):
+        convert(source, target, {})
+
+
+def test_convert_with_names_checks_source_model_and_provenance() -> None:
+    canonical = SoftwareMetadata(title="Tool")
+    assert convert("software-metadata", "codemeta", canonical).value.name == "Tool"
+    with pytest.raises(ConversionError, match="codemeta source data must be"):
+        convert("codemeta", "cff", canonical)
+    with pytest.raises(ConversionError, match="Invalid codemeta source"):
+        convert(
+            "codemeta",
+            "cff",
+            {
+                "name": "Tool",
+                "author": {"@type": "Person", "name": "Ada", "email": "invalid"},
+            },
+        )
+    with pytest.raises(
+        ConversionError, match="Invalid collected-software-metadata source"
+    ):
+        convert("collected-software-metadata", "cff", {"metadata": {"title": "Tool"}})
+
+
 def test_convert_returns_software_metadata_with_issues() -> None:
     result = convert(
-        SourceFormat.CODEMETA,
+        MetadataFormat.CODEMETA,
         SoftwareMetadataJson(),
         {"@type": "SoftwareSourceCode", "name": "Tool", "author": "Unknown author"},
     )
@@ -303,7 +514,7 @@ def test_convert_accepts_canonical_software_metadata_input() -> None:
     )
 
     result = convert(
-        SourceFormat.SOFTWARE_METADATA,
+        MetadataFormat.SOFTWARE_METADATA,
         DataCiteXml(DataCiteVersion.V4_6),
         source,
     )
@@ -314,7 +525,7 @@ def test_convert_accepts_canonical_software_metadata_input() -> None:
 
 def test_convert_accepts_and_validates_structured_collection_input() -> None:
     result = convert(
-        SourceFormat.COLLECTED_SOFTWARE_METADATA,
+        MetadataFormat.COLLECTED_SOFTWARE_METADATA,
         SoftwareMetadataJson(),
         {
             "requested_identifier": "https://example.org/tool",
@@ -348,9 +559,9 @@ def test_convert_accepts_and_validates_structured_collection_input() -> None:
 
 
 def test_convert_rejects_collection_with_unprovenanced_metadata() -> None:
-    with pytest.raises(ConversionError, match="lack selected provenance"):
+    with pytest.raises(ConversionError, match="lack supporting evidence"):
         convert(
-            SourceFormat.COLLECTED_SOFTWARE_METADATA,
+            MetadataFormat.COLLECTED_SOFTWARE_METADATA,
             SoftwareMetadataJson(),
             {
                 "metadata": {"title": "Tool", "version": "1.0"},
@@ -382,7 +593,7 @@ def test_convert_rejects_collection_with_unprovenanced_metadata() -> None:
 
 def test_convert_aggregates_input_and_output_issues() -> None:
     result = convert(
-        SourceFormat.CODEMETA,
+        MetadataFormat.CODEMETA,
         DataCiteJson(),
         {
             "@type": "SoftwareSourceCode",
@@ -406,7 +617,7 @@ def test_convert_rejects_unsupported_directions() -> None:
     with pytest.raises(ConversionError):
         convert("datacite", SoftwareMetadataJson(), {})
     with pytest.raises(ConversionError):
-        convert(SourceFormat.CODEMETA, "unknown", {})
+        convert(MetadataFormat.CODEMETA, "unknown", {})
 
 
 @pytest.mark.parametrize(
@@ -421,7 +632,7 @@ def test_convert_rejects_unsupported_directions() -> None:
 )
 def test_convert_supports_each_target(target, expected_type: type) -> None:
     result = convert(
-        SourceFormat.CODEMETA,
+        MetadataFormat.CODEMETA,
         target,
         {
             "@type": "SoftwareSourceCode",

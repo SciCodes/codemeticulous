@@ -17,8 +17,7 @@ codemeticulous validate --format codemeta \
   coercion, or migration. This option is available for CodeMeta.
 - `--check-input-model` also runs the existing Codemeticulous CodeMeta 3.0
   input-model check on the submitted data. A profile can target 4.0 or another
-  version by itself. Without `--schema`, validation uses the selected format's
-  existing input model.
+  version by itself. Without `--schema`, CodeMeta validation uses its input model.
 - A single invocation accepts multiple input paths. It prepares the profile
   once and continues processing after individual file failures.
 

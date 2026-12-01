@@ -15,7 +15,7 @@ from .formats import (
     CodeMetaVersion,
     DataCiteVersion,
     SoftwareMetadataVersion,
-    SourceFormat,
+    MetadataFormat,
 )
 from .targets import (
     Cff,
@@ -64,7 +64,7 @@ __all__ = [
     "SoftwareMetadata",
     "SoftwareMetadataJson",
     "SoftwareMetadataVersion",
-    "SourceFormat",
+    "MetadataFormat",
     "Target",
     "collection_json_schema",
     "serialize",

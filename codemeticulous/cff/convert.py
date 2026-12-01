@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
 from codemeticulous.identifiers import normalize_doi
+from codemeticulous.licenses import parse_license_expression
 from codemeticulous.models import (
     Agent,
     Identifier,
@@ -147,39 +148,89 @@ def _identifier(identifier: Identifier, path: str) -> CffIdentifier:
     return OtherIdentifier(type="other", value=value)
 
 
-def _licenses(
-    value: list[License], issues: list[ConversionIssue]
-) -> tuple[str | None, str | None]:
-    selected: tuple[str | None, str | None] | None = None
-    selected_index: int | None = None
-    for index, license_ in enumerate(value):
-        candidate = license_.identifier or license_.name
-        if candidate:
-            candidate = (
-                candidate.rsplit("/", 1)[-1]
-                if candidate.startswith("https://spdx.org/licenses/")
-                else candidate
-            )
-        if candidate in _SPDX:
-            selected = (candidate, None)
-        elif license_.url:
-            selected = (None, license_.url)
-        else:
-            issues.append(
-                _issue(f"licenses[{index}]", "license is not representable in CFF")
-            )
+def _spdx_id(item: License) -> str | None:
+    candidates = (item.identifier,) if item.identifier else (item.name, item.url)
+    for candidate in candidates:
+        if not candidate:
             continue
-        selected_index = index
-        break
-    if selected is not None and selected_index is not None:
-        for index in range(selected_index + 1, len(value)):
-            if value[index].identifier or value[index].name or value[index].url:
-                issues.append(
-                    _issue(
-                        f"licenses[{index}]", "additional license is unsupported in CFF"
-                    )
+        for prefix in ("https://spdx.org/licenses/", "http://spdx.org/licenses/"):
+            if candidate.startswith(prefix):
+                candidate = candidate.removeprefix(prefix).removesuffix(".html")
+                break
+        if candidate in _SPDX:
+            return candidate
+    return None
+
+
+def _licenses(
+    metadata: SoftwareMetadata, issues: list[ConversionIssue]
+) -> tuple[str | list[str] | None, str | None]:
+    def omit(reason: str, path: str = "licenses") -> tuple[None, None]:
+        issues.append(
+            _issue(
+                path,
+                f"CFF license omitted: {reason}. Consult the source's written licensing terms.",
+            )
+        )
+        return None, None
+
+    licenses = metadata.licenses
+    identifiers = [_spdx_id(item) for item in licenses]
+    alternatives = list(
+        dict.fromkeys(
+            identifier for identifier in identifiers if identifier is not None
+        )
+    )
+    relationship = metadata.license_relationship
+    statement = parse_license_expression(metadata.license_statement)
+    if statement:
+        operator, declared_ids = statement
+        if operator is None and len(declared_ids) > 1:
+            return omit(
+                "CFF cannot encode a combination of AND and OR", "license_statement"
+            )
+        recorded_ids = {
+            identifier or item.identifier
+            for item, identifier in zip(licenses, identifiers)
+        }
+        if set(declared_ids) != recorded_ids or relationship not in (None, operator):
+            return omit(
+                "the statement and canonical licenses disagree", "license_statement"
+            )
+        relationship = operator
+
+    written_terms = (metadata.license_statement and not statement) or any(
+        item.description for item in licenses
+    )
+    if len(licenses) > 1:
+        if len(alternatives) == 1 and None not in identifiers and not written_terms:
+            return alternatives[0], None
+        if relationship is None:
+            return omit("the relationship between the licenses is unclear")
+        if relationship == "AND":
+            return omit("the source requires AND and CFF license lists mean OR")
+        if None in identifiers:
+            return omit("at least one alternative has no CFF 1.2.0 SPDX identifier")
+        if written_terms:
+            issues.append(
+                _issue(
+                    "licenses",
+                    "The source also supplies written licensing terms; retain them in the accompanying report.",
                 )
-    return selected or (None, None)
+            )
+        return alternatives, None
+
+    if written_terms:
+        if licenses and not alternatives and licenses[0].url:
+            return None, licenses[0].url
+        return omit("refer to the complete written license statement")
+    if alternatives:
+        return alternatives[0], None
+    if licenses:
+        if licenses[0].url:
+            return None, licenses[0].url
+        issues.append(_issue("licenses[0]", "license is not representable in CFF"))
+    return None, None
 
 
 def _reference(
@@ -276,7 +327,7 @@ def _convert(value: SoftwareMetadata) -> ConversionResult[CitationFileFormat]:
                 )
             identifiers.append(mapped)
 
-    license_, license_url = _licenses(value.licenses, issues)
+    license_, license_url = _licenses(value, issues)
     url = value.url or value.download_url
     if value.url and value.download_url:
         issues.append(

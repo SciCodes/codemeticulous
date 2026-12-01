@@ -52,6 +52,7 @@ class License(_CanonicalModel):
     identifier: str | None = None
     name: str | None = None
     url: str | None = None
+    description: str | None = None
 
 
 class RelatedResource(_CanonicalModel):
@@ -84,6 +85,14 @@ class SoftwareMetadata(_CanonicalModel):
     identifiers: list[Identifier] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
     licenses: list[License] = Field(default_factory=list)
+    license_relationship: Literal["OR", "AND"] | None = Field(
+        default=None,
+        description="Relationship explicitly declared by the source for the complete license list.",
+    )
+    license_statement: str | None = Field(
+        default=None,
+        description="The source's written licensing terms, including conditions or component-specific scope.",
+    )
     programming_languages: list[str] = Field(default_factory=list)
     formats: list[str] = Field(default_factory=list)
     sizes: list[str] = Field(default_factory=list)
