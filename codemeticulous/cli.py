@@ -46,14 +46,13 @@ MODEL_TARGETS: dict[str, Target[Any]] = {
     "codemeta.json": CodeMetaJson(),
     "cff": Cff(),
     "datacite": DataCiteJson(),
+    "datacite.json": DataCiteJson(),
 }
 TARGET_FORMATS = tuple(MODEL_TARGETS) + ("datacite.xml",)
 
 
 def _parse_target(format_name: str, version: str | None) -> Target[Any]:
-    if format_name == "datacite.xml" or (
-        format_name == "datacite" and version is not None
-    ):
+    if format_name == "datacite.xml":
         if version is None:
             raise ConversionError("--version is required for DataCite XML validation.")
         try:

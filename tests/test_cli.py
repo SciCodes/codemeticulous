@@ -291,6 +291,83 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
         assert json.loads(validated.stdout)["result"] == "pass"
 
 
+@pytest.mark.parametrize("format_name", ["datacite", "datacite.json"])
+@pytest.mark.parametrize(
+    "source_kind", ["software-metadata", "collected-software-metadata"]
+)
+def test_cli_round_trips_versioned_datacite_json(
+    tmp_path: Path, format_name: str, source_kind: str
+) -> None:
+    url = "https://example.org/tool"
+    metadata = {
+        "title": "Tool",
+        "creators": [{"kind": "person", "name": "Ada"}],
+        "publisher": {"kind": "organization", "name": "Archive"},
+        "publication_year": 2024,
+        "identifiers": [{"value": "10.1234/tool", "scheme": "DOI"}],
+        "url": url,
+    }
+    source = tmp_path / "input.json"
+    output = tmp_path / "datacite.json"
+    options = []
+    if source_kind == "collected-software-metadata":
+        data = {
+            "metadata": metadata,
+            "sources": [
+                {
+                    "id": "page",
+                    "uri": url,
+                    "kind": "release",
+                    "retrieved_at": "2026-10-19T00:00:00Z",
+                }
+            ],
+            "fields": [
+                {
+                    "path": key,
+                    "status": "retrieved",
+                    "selected_evidence": 0,
+                    "evidence": [
+                        {
+                            "source_id": "page",
+                            "value": value,
+                            "acquisition": "retrieved",
+                        }
+                    ],
+                }
+                for key, value in metadata.items()
+            ],
+        }
+    else:
+        data = metadata
+        options = ["--allow-unprovenanced"]
+    source.write_text(json.dumps(data), encoding="utf-8")
+
+    runner = CliRunner()
+    converted = runner.invoke(
+        cli,
+        [
+            "convert",
+            "--from",
+            source_kind,
+            "--to",
+            format_name,
+            "--version",
+            "4.6",
+            "--output",
+            str(output),
+            *options,
+            str(source),
+        ],
+    )
+    assert converted.exit_code == 0, converted.output
+    assert json.loads(output.read_text(encoding="utf-8"))["url"] == url
+
+    validated = runner.invoke(
+        cli, ["validate", "--format", format_name, "--version", "4.6", str(output)]
+    )
+    assert validated.exit_code == 0, validated.output
+
+
 @pytest.mark.parametrize("content", ["", "<resource"])
 def test_cli_distinguishes_malformed_and_schema_invalid_xml(
     tmp_path: Path, content: str
@@ -461,6 +538,30 @@ def test_skill_install_rejects_a_destination_outside_the_repository(
     assert result.exit_code == 1
     assert "outside the Git repository" in result.output
     assert list(outside.iterdir()) == []
+
+
+def test_skill_force_install_rejects_the_checkout_root(
+    tmp_path: Path, monkeypatch
+) -> None:
+    name = "research-software-metadata"
+    repository = _git_repository(tmp_path / name)
+    project_file = repository / "project.txt"
+    project_file.write_text("original contents", encoding="utf-8")
+    (repository / ".agents").mkdir()
+    (repository / ".agents/skills").symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.chdir(repository)
+
+    def unexpected_rename(source: Path, target: Path) -> Path:
+        pytest.fail(f"unexpected rename during preflight: {source} to {target}")
+
+    monkeypatch.setattr(Path, "rename", unexpected_rename)
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
+
+    assert result.exit_code == 1, result.output
+    assert "resolves to the Git repository root" in result.output
+    assert (repository / ".git").is_dir()
+    assert project_file.read_text(encoding="utf-8") == "original contents"
+    assert list(tmp_path.iterdir()) == [repository]
 
 
 def test_skill_install_restores_previous_copies_if_replacement_fails(

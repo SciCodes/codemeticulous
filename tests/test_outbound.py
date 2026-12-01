@@ -297,33 +297,40 @@ def test_software_metadata_maps_to_datacite_semantically() -> None:
     assert target.alternateIdentifiers[0].alternateIdentifier == "tool-1"
 
 
-def test_software_url_maps_to_datacite_xml_alternate_identifier() -> None:
+@pytest.mark.parametrize(
+    ("has_alternate", "alternate_scheme"),
+    [(False, None), (True, "URL"), (True, None)],
+)
+def test_datacite_keeps_the_landing_page_url_and_maps_it_to_xml(
+    has_alternate: bool, alternate_scheme: str | None
+) -> None:
+    url = "https://example.org/tool"
+    identifiers = [Identifier(value="10.1234/tool", scheme="doi")]
+    if has_alternate:
+        identifiers.append(Identifier(value=url, scheme=alternate_scheme))
     result = software_metadata_to_datacite(
         SoftwareMetadata(
             title="Tool",
             creators=[person()],
             publisher=Agent(kind="organization", name="Press"),
             publication_year=2024,
-            identifiers=[Identifier(value="10.1234/tool", scheme="doi")],
-            url="https://example.org/tool",
+            identifiers=identifiers,
+            url=url,
         )
     )
 
-    assert result.value.url is None
-    assert [
-        (item.alternateIdentifier, item.alternateIdentifierType)
-        for item in result.value.alternateIdentifiers
-    ] == [("https://example.org/tool", "URL")]
+    assert str(result.value.url) == url
+    assert bool(result.value.alternateIdentifiers) is has_alternate
+    original_model = result.value.model_dump()
     document = to_datacite_xml(result.value, DataCiteVersion.V4_6)
     assert (
-        '<alternateIdentifier alternateIdentifierType="URL">'
-        "https://example.org/tool</alternateIdentifier>"
-    ) in document
-    with pytest.raises(ConversionError, match="does not yet support: url"):
-        to_datacite_xml(
-            result.value.model_copy(update={"url": "https://example.org/tool"}),
-            DataCiteVersion.V4_6,
+        document.count(
+            f'<alternateIdentifier alternateIdentifierType="URL">{url}</alternateIdentifier>'
         )
+        == 1
+    )
+    assert document.count(f"{url}</alternateIdentifier>") == 1
+    assert result.value.model_dump() == original_model
 
 
 def test_invalid_software_url_reports_datacite_loss() -> None:
@@ -338,9 +345,9 @@ def test_invalid_software_url_reports_datacite_loss() -> None:
         )
     )
 
-    assert result.value.alternateIdentifiers is None
+    assert result.value.url is None
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("url", "URL is not a valid DataCite alternate identifier")
+        ("url", "URL is not a valid DataCite landing-page URL")
     ]
 
 

@@ -87,7 +87,7 @@ class _DataCiteTarget(Target[DataCite]):
 
 @dataclass(frozen=True)
 class DataCiteJson(_DataCiteTarget):
-    name = "datacite"
+    name = "datacite.json"
     version = DataCiteVersion.V4_6
 
 

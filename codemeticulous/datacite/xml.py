@@ -9,7 +9,7 @@ from typing import Any
 from lxml import etree
 
 from codemeticulous.conversion import ConversionError
-from codemeticulous.datacite.models import DataCite
+from codemeticulous.datacite.models import AlternateIdentifier, DataCite
 from codemeticulous.formats import DataCiteVersion
 
 DATACITE_NAMESPACE = "http://datacite.org/schema/kernel-4"
@@ -137,6 +137,32 @@ def validate_datacite_xml(document: str | bytes, version: DataCiteVersion) -> No
         raise ValueError(f"Invalid DataCite {version.value} XML: {exc}") from exc
 
 
+def _xml_alternate_identifiers(value: DataCite) -> list[AlternateIdentifier]:
+    alternates = list(value.alternateIdentifiers or ())
+    if value.url is None:
+        return alternates
+
+    url = str(value.url)
+    generic_index = None
+    for index, alternate in enumerate(alternates):
+        if alternate.alternateIdentifier != url:
+            continue
+        scheme = alternate.alternateIdentifierType.lower()
+        if scheme == "url":
+            return alternates
+        if scheme == "other" and generic_index is None:
+            generic_index = index
+
+    landing_page = AlternateIdentifier(
+        alternateIdentifier=url, alternateIdentifierType="URL"
+    )
+    if generic_index is None:
+        alternates.append(landing_page)
+    else:
+        alternates[generic_index] = landing_page
+    return alternates
+
+
 def to_datacite_xml(value: DataCite, version: DataCiteVersion) -> str:
     schema_url = _schema_url(version)
     if value.doi is None:
@@ -144,7 +170,6 @@ def to_datacite_xml(value: DataCite, version: DataCiteVersion) -> str:
     unsupported = [
         name
         for name in (
-            "url",
             "relatedItems",
             "geoLocations",
             "fundingReferences",
@@ -223,9 +248,10 @@ def to_datacite_xml(value: DataCite, version: DataCiteVersion) -> str:
             )
     if value.language is not None:
         _element(root, "language", value.language)
-    if value.alternateIdentifiers:
+    alternates = _xml_alternate_identifiers(value)
+    if alternates:
         identifiers = _element(root, "alternateIdentifiers")
-        for alternate in value.alternateIdentifiers:
+        for alternate in alternates:
             _element(
                 identifiers,
                 "alternateIdentifier",

@@ -65,20 +65,6 @@ def _normalize_doi(value: str, path: str) -> str:
     return candidate
 
 
-def _url_alternate_identifier(
-    value: str, path: str, issues: list[ConversionIssue]
-) -> dict[str, str] | None:
-    try:
-        normalized = str(_URL_ADAPTER.validate_python(value))
-    except ValidationError:
-        issues.append(_issue(path, "URL is not a valid DataCite alternate identifier"))
-        return None
-    return {
-        "alternateIdentifier": normalized,
-        "alternateIdentifierType": "URL",
-    }
-
-
 def _date(value: date | str | None, date_type: DateType) -> DateModel | None:
     if value is None:
         return None
@@ -375,13 +361,12 @@ def _software_metadata_to_datacite(
                 "alternateIdentifierType": identifier.scheme or "Other",
             }
         )
+    landing_page = None
     if value.url:
-        url_identifier = _url_alternate_identifier(value.url, "url", issues)
-        if url_identifier is not None and all(
-            item["alternateIdentifier"] != url_identifier["alternateIdentifier"]
-            for item in alternate_identifiers
-        ):
-            alternate_identifiers.append(url_identifier)
+        try:
+            landing_page = _URL_ADAPTER.validate_python(value.url)
+        except ValidationError:
+            issues.append(_issue("url", "URL is not a valid DataCite landing-page URL"))
 
     dates = [
         item
@@ -427,6 +412,7 @@ def _software_metadata_to_datacite(
         "doi": doi,
         "prefix": doi_prefix,
         "suffix": doi_suffix,
+        "url": landing_page,
         "types": Types(
             resourceType=value.category,
             resourceTypeGeneral=ResourceTypeGeneral.Software,

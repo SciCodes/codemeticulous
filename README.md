@@ -126,6 +126,11 @@ codemeticulous convert --from codemeta --to datacite.xml --version 4.6 --output 
 codemeticulous validate --format datacite.xml --version 4.6 output/datacite.xml
 ```
 
+Use `datacite.json` (or `datacite`) for DataCite JSON 4.6, and `datacite.xml`
+for DataCite XML 4.5 or 4.6. The format name selects the representation and
+`--version` selects its schema version. A landing-page URL is written as `url`
+in JSON and as a URL alternate identifier in XML.
+
 Conversion issues are printed to stderr while the target document is printed
 to stdout. Invalid input, unsupported directions, validation failures, and
 serialization failures exit nonzero. `validate` is independent of conversion

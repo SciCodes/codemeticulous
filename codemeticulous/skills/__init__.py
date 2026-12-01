@@ -70,6 +70,10 @@ def _check_destination(project: Path, destination: Path, force: bool) -> Path:
         resolved = destination.resolve()
     except RuntimeError as exc:
         raise ValueError(f"Cannot resolve skill destination: {destination}") from exc
+    if resolved == project:
+        raise ValueError(
+            f"Skill destination resolves to the Git repository root: {destination}"
+        )
     if not resolved.is_relative_to(project):
         raise ValueError(
             f"Skill destination is outside the Git repository: {destination}"
