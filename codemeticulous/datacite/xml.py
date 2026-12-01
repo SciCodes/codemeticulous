@@ -17,6 +17,10 @@ XSI_NAMESPACE = "http://www.w3.org/2001/XMLSchema-instance"
 XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
 
 
+class DataCiteXmlParseError(ValueError):
+    """Raised when the input document cannot be parsed as XML."""
+
+
 def _value(value: Any) -> str:
     if isinstance(value, Enum):
         return str(value.value)
@@ -115,6 +119,11 @@ def validate_datacite_xml(document: str | bytes, version: DataCiteVersion) -> No
             document.encode("utf-8") if isinstance(document, str) else document,
             parser,
         )
+    except etree.XMLSyntaxError as exc:
+        raise DataCiteXmlParseError(
+            f"Invalid DataCite {version.value} XML: {exc}"
+        ) from exc
+    try:
         locations = root.get(f"{{{XSI_NAMESPACE}}}schemaLocation", "").split()
         if len(locations) % 2:
             raise ValueError("schemaLocation must contain namespace and URL pairs")
@@ -281,6 +290,7 @@ def to_datacite_xml(value: DataCite, version: DataCiteVersion) -> str:
 
 __all__ = [
     "DATACITE_NAMESPACE",
+    "DataCiteXmlParseError",
     "to_datacite_xml",
     "validate_datacite_xml",
 ]

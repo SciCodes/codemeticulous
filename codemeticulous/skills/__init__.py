@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from contextlib import ExitStack
@@ -51,7 +52,6 @@ def git_repository_root(start: Path | None = None) -> Path:
             cwd=working_directory,
             check=True,
             capture_output=True,
-            text=True,
         )
     except FileNotFoundError as exc:
         raise ValueError("Git is required to install a bundled skill") from exc
@@ -60,7 +60,7 @@ def git_repository_root(start: Path | None = None) -> Path:
             "Skill installation must be run from inside a Git repository"
         ) from exc
 
-    return Path(result.stdout.strip()).resolve()
+    return Path(os.fsdecode(result.stdout.removesuffix(b"\n"))).resolve()
 
 
 def _check_destination(project: Path, destination: Path, force: bool) -> Path:

@@ -64,6 +64,80 @@ def test_collection_validates_selected_evidence_and_complete_provenance() -> Non
     assert collection.fields[0].evidence[0].source_id == "release"
 
 
+def test_collection_accepts_default_values_in_object_evidence() -> None:
+    collection = CollectedSoftwareMetadata(
+        metadata=SoftwareMetadata(
+            title="Tool",
+            identifiers=[Identifier(value="local-id", scheme=None)],
+            creators=[Agent(kind="person", name="Ada", given_names=[])],
+        ),
+        sources=(SOURCE,),
+        fields=(
+            _retrieved("title", "Tool"),
+            _retrieved("identifiers", [{"value": "local-id", "scheme": None}]),
+            _retrieved(
+                "creators[0]", {"kind": "person", "name": "Ada", "given_names": []}
+            ),
+        ),
+    )
+
+    assert validate_collection(collection) is collection
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"value": "local-id", "scheme": "DOI"},
+        {"value": "local-id", "unexpected": None},
+        {"scheme": None},
+    ],
+)
+def test_collection_rejects_mismatched_object_evidence(
+    evidence: dict[str, str | None],
+) -> None:
+    with pytest.raises(ValidationError, match="does not match SoftwareMetadata"):
+        CollectedSoftwareMetadata(
+            metadata=SoftwareMetadata(
+                title="Tool", identifiers=[Identifier(value="local-id")]
+            ),
+            sources=(SOURCE,),
+            fields=(
+                _retrieved("title", "Tool"),
+                _retrieved("identifiers[0]", evidence),
+            ),
+        )
+
+
+def test_collection_rejects_a_conflict_based_only_on_an_explicit_default() -> None:
+    field = FieldCollection(
+        path="identifiers[0]",
+        status="conflicting",
+        evidence=(
+            Evidence(
+                source_id=SOURCE.id,
+                value={"value": "local-id"},
+                acquisition="retrieved",
+            ),
+            Evidence(
+                source_id=SOURCE.id,
+                value={"value": "local-id", "scheme": None},
+                acquisition="retrieved",
+            ),
+        ),
+        selected_evidence=0,
+        authority_rule="prefer the release record",
+    )
+
+    with pytest.raises(ValidationError, match="conflicting fields require distinct"):
+        CollectedSoftwareMetadata(
+            metadata=SoftwareMetadata(
+                title="Tool", identifiers=[Identifier(value="local-id")]
+            ),
+            sources=(SOURCE,),
+            fields=(_retrieved("title", "Tool"), field),
+        )
+
+
 def test_collection_schema_is_provider_neutral() -> None:
     schema = collection_json_schema()
 

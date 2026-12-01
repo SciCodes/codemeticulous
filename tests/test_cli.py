@@ -1,10 +1,13 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from codemeticulous.cli import cli
+from codemeticulous.datacite.xml import DATACITE_NAMESPACE, XSI_NAMESPACE
 
 
 def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
@@ -288,6 +291,45 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
         assert json.loads(validated.stdout)["result"] == "pass"
 
 
+@pytest.mark.parametrize("content", ["", "<resource"])
+def test_cli_distinguishes_malformed_and_schema_invalid_xml(
+    tmp_path: Path, content: str
+) -> None:
+    malformed = tmp_path / "malformed.xml"
+    malformed.write_text(content, encoding="utf-8")
+    invalid = tmp_path / "invalid.xml"
+    schema_url = "https://schema.datacite.org/meta/kernel-4.6/metadata.xsd"
+    invalid.write_text(
+        f'<resource xmlns="{DATACITE_NAMESPACE}" xmlns:xsi="{XSI_NAMESPACE}" '
+        f'xsi:schemaLocation="{DATACITE_NAMESPACE} {schema_url}"/>',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            "--format",
+            "datacite.xml",
+            "--version",
+            "4.6",
+            "--report",
+            "jsonl",
+            "--summary",
+            str(malformed),
+            str(invalid),
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    malformed_record, invalid_record, summary = map(
+        json.loads, result.stdout.splitlines()
+    )
+    assert malformed_record["findings"][0]["check"] == "input"
+    assert invalid_record["findings"][0]["check"] == "input-model"
+    assert summary["malformed"] == summary["failed"] == 1
+
+
 def _git_repository(path: Path) -> Path:
     path.mkdir()
     subprocess.run(
@@ -299,9 +341,21 @@ def _git_repository(path: Path) -> Path:
     return path
 
 
-def test_skill_install_uses_git_repository_root(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        "repository",
+        pytest.param(
+            "repository ",
+            marks=pytest.mark.skipif(os.name == "nt", reason="trailing space in path"),
+        ),
+    ],
+)
+def test_skill_install_uses_git_repository_root(
+    tmp_path: Path, monkeypatch, name: str
+) -> None:
     runner = CliRunner()
-    repository = _git_repository(tmp_path / "repository")
+    repository = _git_repository(tmp_path / name)
     nested_directory = repository / "src" / "package"
     nested_directory.mkdir(parents=True)
     monkeypatch.chdir(nested_directory)
@@ -316,7 +370,7 @@ def test_skill_install_uses_git_repository_root(tmp_path: Path, monkeypatch) -> 
     )
 
     destination = repository / ".agents" / "skills" / "research-software-metadata"
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert (destination / "SKILL.md").is_file()
     assert (destination / "references" / "collection-contract.md").is_file()
 

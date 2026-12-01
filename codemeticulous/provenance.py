@@ -138,9 +138,10 @@ class CollectedSoftwareMetadata(_CollectionModel):
             raise ValueError("canonical field paths must be unique")
 
         known_sources = set(source_ids)
-        metadata = self.metadata.model_dump(
+        populated_metadata = self.metadata.model_dump(
             mode="json", exclude_none=True, exclude_defaults=True
         )
+        complete_metadata = self.metadata.model_dump(mode="json")
 
         selected_paths: list[str] = []
         for field in self.fields:
@@ -155,7 +156,7 @@ class CollectedSoftwareMetadata(_CollectionModel):
                     f"field {field.path} references unknown sources: {names}"
                 )
 
-            canonical_value = _resolve_path(metadata, field.path)
+            canonical_value = _resolve_path(populated_metadata, field.path)
             if field.status == "missing":
                 if canonical_value not in (_MISSING, None, "", [], {}):
                     raise ValueError(
@@ -175,15 +176,23 @@ class CollectedSoftwareMetadata(_CollectionModel):
                     f"selected field {field.path} does not exist in SoftwareMetadata"
                 )
             selected_value = field.evidence[field.selected_evidence].value
-            if _json_key(selected_value) != _json_key(canonical_value):
+            complete_value = _resolve_path(complete_metadata, field.path)
+            if not _matches_evidence(selected_value, canonical_value, complete_value):
                 raise ValueError(
                     f"selected evidence for {field.path} does not match SoftwareMetadata"
+                )
+            if field.status == "conflicting" and all(
+                _matches_evidence(item.value, canonical_value, complete_value)
+                for item in field.evidence
+            ):
+                raise ValueError(
+                    f"conflicting fields require distinct candidate values: {field.path}"
                 )
             selected_paths.append(field.path)
 
         uncovered = sorted(
             path
-            for path in _leaf_paths(metadata)
+            for path in _leaf_paths(populated_metadata)
             if not any(_path_covers(selected, path) for selected in selected_paths)
         )
         if uncovered:
@@ -233,6 +242,35 @@ def _resolve_path(value: Any, path: str) -> Any:
         if position != len(indexes):
             return _MISSING
     return current
+
+
+def _matches_evidence(
+    evidence: JsonValue, populated: JsonValue, complete: JsonValue
+) -> bool:
+    """Compare JSON values while allowing explicit copies of canonical defaults."""
+    if (
+        isinstance(evidence, dict)
+        and isinstance(populated, dict)
+        and isinstance(complete, dict)
+    ):
+        if not populated.keys() <= evidence.keys() <= complete.keys():
+            return False
+        return all(
+            _matches_evidence(value, populated.get(key, complete[key]), complete[key])
+            for key, value in evidence.items()
+        )
+    if (
+        isinstance(evidence, list)
+        and isinstance(populated, list)
+        and isinstance(complete, list)
+    ):
+        return len(evidence) == len(populated) == len(complete) and all(
+            _matches_evidence(value, populated_item, complete_item)
+            for value, populated_item, complete_item in zip(
+                evidence, populated, complete
+            )
+        )
+    return _json_key(evidence) == _json_key(populated)
 
 
 def _leaf_paths(value: Any, prefix: str = "") -> set[str]:

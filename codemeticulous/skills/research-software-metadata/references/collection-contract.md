@@ -25,6 +25,8 @@ The validator rejects unknown source IDs, duplicate sources or field paths,
 invalid selections, selected evidence that differs from `SoftwareMetadata`,
 populated fields marked missing, and populated canonical values without
 selected provenance.
+Object evidence may omit default-valued members or state their defaults
+explicitly, such as a null identifier scheme or an empty list of given names.
 
 ```python
 from codemeticulous import (

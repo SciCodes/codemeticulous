@@ -18,7 +18,7 @@ from codemeticulous.cff.models import CitationFileFormat
 from codemeticulous.collection import CollectionSummary, FileOutcome, collection_paths
 from codemeticulous.conversion import ConversionError
 from codemeticulous.convert import convert as convert_metadata
-from codemeticulous.datacite.xml import validate_datacite_xml
+from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
 from codemeticulous.formats import DataCiteVersion, SourceFormat
 from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
@@ -313,6 +313,10 @@ def _validate_file(
     if xml_version is not None and isinstance(data, bytes):
         try:
             validate_datacite_xml(data, xml_version)
+        except DataCiteXmlParseError as exc:
+            if verbose:
+                traceback.print_exc()
+            return "malformed", [{"check": "input", "pointer": "", "message": str(exc)}]
         except ValueError as exc:
             findings.append(
                 {"check": "input-model", "pointer": "", "message": str(exc)}
