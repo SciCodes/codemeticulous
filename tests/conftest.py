@@ -4,7 +4,13 @@ import yaml
 from pathlib import Path
 from typing import Any, Literal
 
-from codemeticulous.convert import VALIDATION_MODELS
+from codemeticulous import Cff, CodeMetaJson, DataCiteJson
+
+VALIDATION_MODELS = {
+    "codemeta": CodeMetaJson.model,
+    "cff": Cff.model,
+    "datacite": DataCiteJson.model,
+}
 
 
 @pytest.fixture(scope="session")

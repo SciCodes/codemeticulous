@@ -1,68 +1,172 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Literal, overload
 
 from pydantic import BaseModel, ValidationError
+from pydantic_core import to_jsonable_python
 
-from codemeticulous.cff.convert import software_metadata_to_cff
-from codemeticulous.cff.models import CitationFileFormat
-from codemeticulous.codemeta.convert import (
-    codemeta_to_software_metadata,
-    software_metadata_to_codemeta,
-)
+from codemeticulous.codemeta.convert import codemeta_to_software_metadata
 from codemeticulous.codemeta.models import CodeMetaV3
-from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
-from codemeticulous.datacite.convert import software_metadata_to_datacite
-from codemeticulous.datacite.models import DataCite
+from codemeticulous.conversion import ConversionError, ConversionResult, Transformation
+from codemeticulous.formats import (
+    SOURCE_FORMATS,
+    InputFormat,
+    MetadataFormat,
+    SoftwareMetadataVersion,
+)
 from codemeticulous.models import SoftwareMetadata
+from codemeticulous.provenance import CollectedSoftwareMetadata, validate_collection
+from codemeticulous.targets import MODEL_TARGETS, TARGET_FORMATS, ModelT, Target
+
+SourceData = (
+    Mapping[str, object] | CodeMetaV3 | SoftwareMetadata | CollectedSoftwareMetadata
+)
 
 
-VALIDATION_MODELS: dict[str, type[BaseModel]] = {
-    "codemeta": CodeMetaV3,
-    "cff": CitationFileFormat,
-    "datacite": DataCite,
-}
-TARGETS = ("software-metadata", "codemeta", "cff", "datacite")
+def _canonicalize(
+    source_format: MetadataFormat, source_data: SourceData
+) -> ConversionResult[SoftwareMetadata]:
+    if source_format is MetadataFormat.CODEMETA:
+        try:
+            if isinstance(source_data, Mapping):
+                source_data = CodeMetaV3.model_validate(dict(source_data))
+            if not isinstance(source_data, CodeMetaV3):
+                raise ConversionError(
+                    "codemeta source data must be a mapping or CodeMetaV3"
+                )
+            return codemeta_to_software_metadata(source_data)
+        except ValidationError as exc:
+            raise ConversionError(f"Invalid codemeta source: {exc}") from exc
+
+    if source_format is MetadataFormat.SOFTWARE_METADATA:
+        try:
+            if isinstance(source_data, Mapping):
+                source_data = SoftwareMetadata.model_validate(dict(source_data))
+            if not isinstance(source_data, SoftwareMetadata):
+                raise ConversionError(
+                    "software-metadata source data must be a mapping or SoftwareMetadata"
+                )
+        except ValidationError as exc:
+            raise ConversionError(f"Invalid software-metadata source: {exc}") from exc
+        return ConversionResult(value=source_data)
+
+    if source_format is MetadataFormat.COLLECTED_SOFTWARE_METADATA:
+        if not isinstance(source_data, (Mapping, CollectedSoftwareMetadata)):
+            raise ConversionError(
+                "collected-software-metadata source data must be a mapping "
+                "or CollectedSoftwareMetadata"
+            )
+        try:
+            collected = validate_collection(source_data)
+        except (TypeError, ValueError) as exc:
+            raise ConversionError(
+                f"Invalid collected-software-metadata source: {exc}"
+            ) from exc
+        return ConversionResult(value=collected.metadata)
+
+    raise ConversionError(f"Unsupported source format: {source_format}")
+
+
+@overload
+def convert(
+    source_format: str, target: str, source_data: SourceData
+) -> ConversionResult[BaseModel]: ...
+
+
+@overload
+def convert(
+    source_format: InputFormat,
+    target: Target[ModelT],
+    source_data: Mapping[str, object],
+) -> ConversionResult[ModelT]: ...
+
+
+@overload
+def convert(
+    source_format: Literal[MetadataFormat.CODEMETA],
+    target: Target[ModelT],
+    source_data: CodeMetaV3,
+) -> ConversionResult[ModelT]: ...
+
+
+@overload
+def convert(
+    source_format: Literal[MetadataFormat.SOFTWARE_METADATA],
+    target: Target[ModelT],
+    source_data: SoftwareMetadata,
+) -> ConversionResult[ModelT]: ...
+
+
+@overload
+def convert(
+    source_format: Literal[MetadataFormat.COLLECTED_SOFTWARE_METADATA],
+    target: Target[ModelT],
+    source_data: CollectedSoftwareMetadata,
+) -> ConversionResult[ModelT]: ...
 
 
 def convert(
-    source_format: str,
-    target_format: str,
-    source_data: Mapping[str, object] | CodeMetaV3,
-) -> ConversionResult[BaseModel]:
-    if source_format != "codemeta":
-        raise ConversionError(f"Unsupported source format: {source_format}")
-    if target_format not in TARGETS:
-        raise ConversionError(f"Unsupported target format: {target_format}")
-
-    try:
-        source = (
-            CodeMetaV3.model_validate(dict(source_data))
-            if isinstance(source_data, Mapping)
-            else source_data
-        )
-        if not isinstance(source, CodeMetaV3):
+    source_format: MetadataFormat | str,
+    target: Target[ModelT] | str,
+    source_data: SourceData,
+) -> ConversionResult[ModelT] | ConversionResult[BaseModel]:
+    """Convert metadata using two format names or a MetadataFormat and typed target."""
+    if isinstance(source_format, str) and isinstance(target, str):
+        try:
+            source_format = SOURCE_FORMATS[source_format]
+        except KeyError as exc:
             raise ConversionError(
-                "codemeta source data must be a mapping or CodeMetaV3"
+                f"Unsupported source format: {source_format!r}"
+            ) from exc
+        try:
+            target_kind = TARGET_FORMATS[target]
+        except KeyError as exc:
+            raise ConversionError(f"Unsupported target format: {target!r}") from exc
+        if target_kind is MetadataFormat.DATACITE_XML:
+            raise ConversionError(
+                "DataCite XML requires a versioned DataCiteXml target and a MetadataFormat."
             )
-    except ValidationError as exc:
-        raise ConversionError(f"Invalid codemeta source: {exc}") from exc
-
-    canonical = codemeta_to_software_metadata(source)
-    if target_format == "software-metadata":
-        return ConversionResult(value=canonical.value, issues=canonical.issues)
-
-    if target_format == "codemeta":
-        outbound = software_metadata_to_codemeta(canonical.value)
-    elif target_format == "cff":
-        outbound = software_metadata_to_cff(canonical.value)
-    else:
-        outbound = software_metadata_to_datacite(canonical.value)
+        target = MODEL_TARGETS[target_kind]
+    elif not isinstance(source_format, MetadataFormat) or not isinstance(
+        target, Target
+    ):
+        raise ConversionError("Pass two format names or a MetadataFormat and a Target.")
+    canonical = _canonicalize(source_format, source_data)
+    outbound = target._convert(canonical.value)
+    transformations = []
+    if canonical.issues:
+        submitted = (
+            dict(source_data) if isinstance(source_data, Mapping) else source_data
+        )
+        transformations.append(
+            Transformation(
+                source_format=source_format.value,
+                target_format=MetadataFormat.SOFTWARE_METADATA.value,
+                target_version=SoftwareMetadataVersion.V1.value,
+                issues=canonical.issues,
+                source_data=to_jsonable_python(submitted, by_alias=True, fallback=str),
+            )
+        )
+    if outbound.issues:
+        transformations.append(
+            Transformation(
+                source_format=MetadataFormat.SOFTWARE_METADATA.value,
+                target_format=target.name,
+                target_version=target.version.value,
+                issues=outbound.issues,
+                source_data=(
+                    None
+                    if source_format is MetadataFormat.COLLECTED_SOFTWARE_METADATA
+                    else canonical.value.model_dump(mode="json", exclude_none=True)
+                ),
+            )
+        )
     return ConversionResult(
         value=outbound.value,
-        issues=tuple(canonical.issues) + tuple(outbound.issues),
+        issues=canonical.issues + outbound.issues,
+        transformations=tuple(transformations),
     )
 
 
-__all__ = ["TARGETS", "VALIDATION_MODELS", "convert"]
+__all__ = ["convert"]

@@ -8,12 +8,14 @@ with options:
     --use-default-kwarg \
     --enum-field-as-literal one \
     --use-field-description \
+    --model-name-map scripts/datacite-model-names.json \
     --disable-timestamp
 
 MANUAL CHANGES:
 - add ByAliasExcludeNoneMixin to DataCiteV46
 - add identifier and identifierType to Container, this is included in examples
   but not in the source jsonschema
+- add lookup methods for contributor roles, identifier schemes, and relations
 """
 
 from __future__ import annotations
@@ -167,6 +169,27 @@ class ContributorType(Enum):
     WorkPackageLeader = "WorkPackageLeader"
     Other = "Other"
 
+    @staticmethod
+    def from_role(role: str) -> ContributorType | None:
+        """Map a canonical contributor role to a DataCite contributor type."""
+        return _CONTRIBUTOR_TYPES_BY_ROLE.get(role.strip().lower())
+
+
+_CONTRIBUTOR_TYPES_BY_ROLE = {
+    "contact": ContributorType.ContactPerson,
+    "contact person": ContributorType.ContactPerson,
+    "researcher": ContributorType.Researcher,
+    "scientist": ContributorType.Researcher,
+    "editor": ContributorType.Editor,
+    "data curator": ContributorType.DataCurator,
+    "data manager": ContributorType.DataManager,
+    "project manager": ContributorType.ProjectManager,
+    "project member": ContributorType.ProjectMember,
+    "sponsor": ContributorType.Sponsor,
+    "supervisor": ContributorType.Supervisor,
+    "translator": ContributorType.Translator,
+}
+
 
 class TitleType(Enum):
     AlternativeTitle = "AlternativeTitle"
@@ -229,7 +252,7 @@ class RelatedIdentifierType(Enum):
     ARK = "ARK"
     arXiv = "arXiv"
     bibcode = "bibcode"
-    CTSR = "CTSR"
+    CSTR = "CSTR"
     DOI = "DOI"
     EAN13 = "EAN13"
     EISSN = "EISSN"
@@ -247,6 +270,16 @@ class RelatedIdentifierType(Enum):
     URL = "URL"
     URN = "URN"
     w3id = "w3id"
+
+    @staticmethod
+    def from_scheme(scheme: str) -> RelatedIdentifierType | None:
+        """Look up a DataCite identifier scheme case-insensitively."""
+        return _RELATED_IDENTIFIER_TYPES_BY_SCHEME.get(scheme.lower())
+
+
+_RELATED_IDENTIFIER_TYPES_BY_SCHEME = {
+    item.value.lower(): item for item in RelatedIdentifierType
+}
 
 
 class RelationType(Enum):
@@ -286,8 +319,22 @@ class RelationType(Enum):
     Requires = "Requires"
     IsObsoletedBy = "IsObsoletedBy"
     Obsoletes = "Obsoletes"
-    isTranslationOf = "isTranslationOf"
-    hasTranslation = "hasTranslation"
+    IsTranslationOf = "IsTranslationOf"
+    HasTranslation = "HasTranslation"
+
+    @staticmethod
+    def from_canonical(relation: str) -> RelationType | None:
+        """Map a supported canonical relation to its DataCite equivalent."""
+        return _RELATION_TYPES_BY_CANONICAL_NAME.get(relation)
+
+
+_RELATION_TYPES_BY_CANONICAL_NAME = {
+    "cites": RelationType.Cites,
+    "requires": RelationType.Requires,
+    "is_part_of": RelationType.IsPartOf,
+    "has_part": RelationType.HasPart,
+    "same_as": RelationType.IsIdenticalTo,
+}
 
 
 class RelatedObject(BaseModel):
@@ -301,7 +348,7 @@ class RelatedObject(BaseModel):
     resourceTypeGeneral: Optional[ResourceTypeGeneral] = None
 
 
-class RelationType1(Enum):
+class MetadataRelationType(Enum):
     HasMetadata = "HasMetadata"
     IsMetadataFor = "IsMetadataFor"
 
@@ -310,7 +357,7 @@ class RelatedObjectIf(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    relationType: Optional[RelationType1] = None
+    relationType: Optional[MetadataRelationType] = None
 
 
 class RelatedObjectElse(BaseModel):

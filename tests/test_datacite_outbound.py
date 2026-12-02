@@ -10,6 +10,8 @@ from codemeticulous.datacite.models import (
     RelationType,
     ResourceTypeGeneral,
 )
+from codemeticulous.datacite.xml import to_datacite_xml
+from codemeticulous.formats import DataCiteVersion
 from codemeticulous.models import (
     Affiliation,
     Agent,
@@ -19,6 +21,12 @@ from codemeticulous.models import (
     RelatedResource,
     SoftwareMetadata,
 )
+
+
+def person(name: str = "Ada Lovelace") -> Agent:
+    return Agent(
+        kind="person", name=name, given_names=["Ada"], family_names=["Lovelace"]
+    )
 
 
 def test_software_metadata_maps_to_datacite_semantically() -> None:
@@ -37,7 +45,7 @@ def test_software_metadata_maps_to_datacite_semantically() -> None:
         contributors=[
             Contribution(
                 agent=Agent(kind="organization", name="Example Lab"),
-                roles=["researcher"],
+                roles=[" Scientist "],
             )
         ],
         publisher=Agent(
@@ -78,6 +86,60 @@ def test_software_metadata_maps_to_datacite_semantically() -> None:
     assert target.rightsList[0].rights == "MIT"
     assert target.relatedIdentifiers[0].relationType is RelationType.Cites
     assert target.alternateIdentifiers[0].alternateIdentifier == "tool-1"
+
+
+@pytest.mark.parametrize(
+    ("has_alternate", "alternate_scheme"),
+    [(False, None), (True, "URL"), (True, None)],
+)
+def test_datacite_keeps_the_landing_page_url_and_maps_it_to_xml(
+    has_alternate: bool, alternate_scheme: str | None
+) -> None:
+    url = "https://example.org/tool"
+    identifiers = [Identifier(value="10.1234/tool", scheme="doi")]
+    if has_alternate:
+        identifiers.append(Identifier(value=url, scheme=alternate_scheme))
+    result = software_metadata_to_datacite(
+        SoftwareMetadata(
+            title="Tool",
+            creators=[person()],
+            publisher=Agent(kind="organization", name="Press"),
+            publication_year=2024,
+            identifiers=identifiers,
+            url=url,
+        )
+    )
+
+    assert str(result.value.url) == url
+    assert bool(result.value.alternateIdentifiers) is has_alternate
+    original_model = result.value.model_dump()
+    document = to_datacite_xml(result.value, DataCiteVersion.V4_6)
+    assert (
+        document.count(
+            f'<alternateIdentifier alternateIdentifierType="URL">{url}</alternateIdentifier>'
+        )
+        == 1
+    )
+    assert document.count(f"{url}</alternateIdentifier>") == 1
+    assert result.value.model_dump() == original_model
+
+
+def test_invalid_software_url_reports_datacite_loss() -> None:
+    result = software_metadata_to_datacite(
+        SoftwareMetadata(
+            title="Tool",
+            creators=[person()],
+            publisher=Agent(kind="organization", name="Press"),
+            publication_year=2024,
+            identifiers=[Identifier(value="10.1234/tool", scheme="doi")],
+            url="not a URL",
+        )
+    )
+
+    assert result.value.url is None
+    assert [(issue.path, issue.message) for issue in result.issues] == [
+        ("url", "omitted invalid DataCite landing-page URL")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -145,6 +207,25 @@ def test_created_or_modified_dates_do_not_derive_publication_year() -> None:
         )
 
 
+def test_revision_loss_is_reported_for_datacite() -> None:
+    result = software_metadata_to_datacite(
+        SoftwareMetadata(
+            title="Tool",
+            revision="abc123",
+            creators=[Agent(kind="person", name="Ada")],
+            publisher=Agent(kind="organization", name="Press"),
+            publication_year=2024,
+        )
+    )
+
+    assert [(issue.path, issue.message) for issue in result.issues] == [
+        (
+            "revision",
+            "omitted source revision because DataCite conversion does not support it",
+        )
+    ]
+
+
 def test_doi_resolvers_normalize_and_invalid_doi_is_indexed() -> None:
     normalized = software_metadata_to_datacite(
         SoftwareMetadata(
@@ -153,12 +234,13 @@ def test_doi_resolvers_normalize_and_invalid_doi_is_indexed() -> None:
             publisher=Agent(kind="organization", name="Press"),
             publication_year=2024,
             identifiers=[
-                Identifier(value="https://doi.org/10.1234/tool", scheme="DOI")
+                Identifier(value="https://doi.org/10.1234/tool/release", scheme="DOI")
             ],
         )
     )
-    assert normalized.value.doi == "10.1234/tool"
+    assert normalized.value.doi == "10.1234/tool/release"
     assert normalized.value.prefix == "10.1234"
+    assert normalized.value.suffix == "tool/release"
 
     with pytest.raises(ConversionError, match=r"identifiers\[0\]"):
         software_metadata_to_datacite(
@@ -204,9 +286,12 @@ def test_additional_doi_download_and_empty_license_report_loss() -> None:
 
     assert result.value.rightsList is None
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("licenses[0]", "empty license is not representable"),
-        ("identifiers[1]", "additional DOI demoted to an alternate identifier"),
-        ("download_url", "download URL is unsupported by DataCite"),
+        ("licenses[0]", "omitted empty license"),
+        ("identifiers[1]", "kept additional DOI as a DataCite alternate identifier"),
+        (
+            "download_url",
+            "omitted download URL because DataCite conversion does not support it",
+        ),
     ]
 
 
@@ -242,7 +327,7 @@ def test_related_resource_schemes_are_case_insensitive_and_types_are_reported() 
             publication_year=2024,
             relations=[
                 RelatedResource(
-                    relation="cites",
+                    relation="same_as",
                     identifier=Identifier(value="10.1234/paper", scheme="doi"),
                     title="Paper",
                     resource_type="dAtAsEt",
@@ -252,13 +337,14 @@ def test_related_resource_schemes_are_case_insensitive_and_types_are_reported() 
     )
 
     assert result.value.relatedIdentifiers[0].relatedIdentifierType.value == "DOI"
+    assert result.value.relatedIdentifiers[0].relationType is RelationType.IsIdenticalTo
     assert (result.issues[0].path, result.issues[0].message) == (
         "relations[0].title",
-        "related resource field is unsupported by DataCite",
+        "omitted related resource field because DataCite conversion does not support it",
     )
     assert (result.issues[1].path, result.issues[1].message) == (
         "relations[0].resource_type",
-        "related resource field is unsupported by DataCite",
+        "omitted related resource field because DataCite conversion does not support it",
     )
 
 
@@ -281,10 +367,13 @@ def test_unknown_related_resource_type_reports_indexed_loss() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("relations[0].title", "related resource field is unsupported by DataCite"),
+        (
+            "relations[0].title",
+            "omitted related resource field because DataCite conversion does not support it",
+        ),
         (
             "relations[0].resource_type",
-            "related resource field is unsupported by DataCite",
+            "omitted related resource field because DataCite conversion does not support it",
         ),
     ]
 
@@ -325,11 +414,17 @@ def test_loss_issues_have_exact_paths() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("creators[0].given_names[1]", "additional name values are unsupported"),
-        ("creators[0].kind", "unknown agent kind has no DataCite name type"),
+        ("creators[0].given_names[1]", "kept only the first name value"),
+        (
+            "creators[0].kind",
+            "omitted DataCite name type because the agent kind is unknown",
+        ),
         (
             "contributors[0].roles[0]",
-            "role is not representable as a DataCite contributor type",
+            "mapped unsupported contributor role to DataCite Other",
         ),
-        ("relations[0]", "relation is unsupported by DataCite"),
+        (
+            "relations[0]",
+            "omitted relation because DataCite conversion does not support it",
+        ),
     ]

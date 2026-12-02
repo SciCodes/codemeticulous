@@ -1,5 +1,6 @@
 from datetime import date
 
+from codemeticulous import convert, validate_collection
 from codemeticulous.codemeta.convert import (
     codemeta_to_software_metadata,
     software_metadata_to_codemeta,
@@ -14,6 +15,33 @@ from codemeticulous.models import (
     RelatedResource,
     SoftwareMetadata,
 )
+
+
+def test_doi_urls_are_typed_when_read_from_codemeta_identifiers() -> None:
+    result = codemeta_to_software_metadata(
+        CodeMetaV3.model_validate(
+            {
+                "@context": "https://w3id.org/codemeta/3.0",
+                "@type": "SoftwareSourceCode",
+                "@id": "https://doi.org/10.1234/example",
+                "name": "Tool",
+                "identifier": "doi:10.1234/alternate",
+            }
+        )
+    )
+
+    assert [(item.value, item.scheme) for item in result.value.identifiers] == [
+        ("10.1234/example", "DOI"),
+        ("10.1234/alternate", "DOI"),
+    ]
+
+
+def test_url_like_identifier_that_is_not_a_doi_survives_conversion() -> None:
+    result = codemeta_to_software_metadata(
+        CodeMetaV3(name="Tool", identifier="https://[")
+    )
+
+    assert result.value.identifiers == [Identifier(value="https://[")]
 
 
 def test_codemeta_to_software_metadata_maps_semantic_values() -> None:
@@ -91,7 +119,7 @@ def test_untyped_author_string_is_explicitly_preserved() -> None:
     assert result.value.creators[0].name == "Unknown author"
     assert (result.issues[0].path, result.issues[0].message) == (
         "author[0]",
-        "untyped agent string mapped to kind 'unknown'",
+        "mapped untyped agent string to an agent with unknown kind",
     )
 
 
@@ -106,7 +134,7 @@ def test_unknown_agent_kind_reverses_to_string_with_issue() -> None:
     assert result.value.to_jsonld()["author"] == ["Unknown author"]
     assert (result.issues[0].path, result.issues[0].message) == (
         "creators[0]",
-        "unknown agent kind emitted as a string",
+        "exported the agent name as text because its kind is unknown",
     )
 
 
@@ -131,6 +159,70 @@ def test_role_resolves_same_field_sibling_without_duplicate_creator() -> None:
     assert [agent.name for agent in result.value.creators] == ["Ada"]
     assert result.value.contributors[0].agent.name == "Ada"
     assert result.value.contributors[0].roles == ["maintainer"]
+
+
+def test_same_name_authors_survive_and_exact_duplicates_collapse() -> None:
+    first = {"@type": "Person", "name": "Ada", "email": "first@example.org"}
+    second = {**first, "email": "second@example.org"}
+    source = CodeMetaV3.model_validate(
+        {"name": "Tool", "author": [first, second, first]}
+    )
+
+    result = codemeta_to_software_metadata(source)
+
+    assert [agent.email for agent in result.value.creators] == [
+        "first@example.org",
+        "second@example.org",
+    ]
+
+
+def test_conflicting_actor_records_keep_role_unresolved() -> None:
+    people = [
+        {"@type": "Person", "@id": "p1", "name": "Ada"},
+        {"@type": "Person", "@id": "p1", "name": "Grace"},
+    ]
+    role = {"@type": "Role", "roleName": "maintainer", "author": {"@id": "p1"}}
+    source = {"name": "Tool", "author": [*people, role]}
+
+    result = convert("codemeta", "software-metadata", source)
+
+    assert [agent.name for agent in result.value.creators] == ["Ada", "Grace"]
+    assert result.value.contributors == []
+    assert (result.issues[-2].path, result.issues[-2].message) == (
+        "author[1]",
+        "conflicting actor records share an identifier",
+    )
+    assert (result.issues[-1].path, result.issues[-1].message) == (
+        "author[2]",
+        "left role unresolved because its actor records conflict",
+    )
+    assert result.transformations[0].source_data == source
+
+
+def test_inline_role_actor_keeps_details_that_differ_from_the_sibling() -> None:
+    contributor = {
+        "@type": "Person",
+        "@id": "p1",
+        "name": "Ada",
+        "email": "first@example.org",
+    }
+    role = {
+        "@type": "Role",
+        "roleName": "maintainer",
+        "author": {**contributor, "email": "second@example.org"},
+    }
+    source = CodeMetaV3.model_validate(
+        {"name": "Tool", "contributor": [contributor, role]}
+    )
+
+    result = codemeta_to_software_metadata(source)
+
+    assert [(item.agent.email, item.roles) for item in result.value.contributors] == [
+        ("second@example.org", ["maintainer"]),
+        ("first@example.org", []),
+    ]
+    assert result.issues[-1].path == "contributor[1].author"
+    assert result.issues[-1].message == "conflicting actor records share an identifier"
 
 
 def test_contributor_role_replaces_concrete_sibling_contribution() -> None:
@@ -163,7 +255,7 @@ def test_unknown_role_is_skipped_with_a_deterministic_issue() -> None:
     assert result.value.creators == []
     assert (result.issues[0].path, result.issues[0].message) == (
         "author[0]",
-        "role has no resolvable actor",
+        "left role unresolved because it has no resolvable actor",
     )
 
 
@@ -198,10 +290,10 @@ def test_loss_issues_are_indexed_and_ordered() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("author[0]", "untyped agent string mapped to kind 'unknown'"),
-        ("url[1]", "additional URLs are unsupported"),
-        ("downloadUrl[1]", "additional URLs are unsupported"),
-        ("futureField", "unknown CodeMeta field is not mapped"),
+        ("author[0]", "mapped untyped agent string to an agent with unknown kind"),
+        ("url[1]", "kept only the first URL"),
+        ("downloadUrl[1]", "kept only the first URL"),
+        ("futureField", "omitted unknown CodeMeta field"),
     ]
 
 
@@ -249,10 +341,10 @@ def test_nested_identifiers_select_first_and_report_rest() -> None:
     assert pairs == [
         (
             "author[0].affiliation[0].identifier[1]",
-            "additional identifiers are unsupported",
+            "kept only the first identifier",
         ),
-        ("citation[0].identifier[1]", "additional identifiers are unsupported"),
-        ("license[0].identifier[1]", "additional identifiers are unsupported"),
+        ("citation[0].identifier[1]", "kept only the first identifier"),
+        ("license[0].identifier[1]", "kept only the first identifier"),
     ]
 
 
@@ -338,6 +430,10 @@ def test_relations_use_neutral_names_and_preserve_resource_types() -> None:
             RelatedResource(
                 relation="requires", resource_type="SoftwareSourceCode", title="Source"
             ),
+            RelatedResource(relation="has_part", resource_type="Dataset", title="Data"),
+            RelatedResource(
+                relation="is_part_of", resource_type="ScholarlyArticle", title="Paper"
+            ),
         ],
     )
 
@@ -345,6 +441,69 @@ def test_relations_use_neutral_names_and_preserve_resource_types() -> None:
 
     assert payload["citation"]["@type"] == "WebApplication"
     assert payload["softwareRequirements"]["@type"] == "SoftwareSourceCode"
+    assert payload["hasPart"]["@type"] == "Dataset"
+    assert payload["isPartOf"]["@type"] == "ScholarlyArticle"
+
+
+def test_related_type_loss_is_recorded_in_provenance() -> None:
+    relations = [
+        {
+            "relation": "requires",
+            "resource_type": "Dataset",
+            "title": "Input data",
+            "url": "https://example.org/data",
+        },
+        {"relation": "requires", "resource_type": "Dataset", "title": "Offline data"},
+        {
+            "relation": "same_as",
+            "resource_type": "WebApplication",
+            "url": "https://example.org/tool",
+        },
+        {"relation": "cites", "title": "Untyped reference"},
+    ]
+    metadata = {"title": "Tool", "relations": relations}
+    collection = validate_collection(
+        {
+            "metadata": metadata,
+            "sources": [
+                {
+                    "id": "source",
+                    "uri": "https://example.org/source",
+                    "kind": "metadata",
+                    "retrieved_at": "2026-12-01T00:00:00Z",
+                }
+            ],
+            "fields": [
+                {
+                    "path": path,
+                    "status": "retrieved",
+                    "evidence": [
+                        {
+                            "source_id": "source",
+                            "acquisition": "retrieved",
+                            "value": value,
+                        }
+                    ],
+                }
+                for path, value in metadata.items()
+            ],
+        }
+    )
+    result = convert("collected-software-metadata", "codemeta", collection)
+
+    payload = result.value.to_jsonld()
+    assert payload["softwareRequirements"] == "https://example.org/data"
+    assert payload["sameAs"] == "https://example.org/tool"
+    assert payload["citation"]["@type"] == "CreativeWork"
+    updated = collection.with_transformations(*result.transformations)
+    assert updated.metadata == collection.metadata
+    assert updated.fields[1].evidence[0].value == relations
+    (record,) = updated.transformations
+    assert [issue.path for issue in record.issues] == [
+        f"relations[{index}].resource_type" for index in range(len(relations))
+    ]
+    assert "kept only the URL" in record.issues[0].message
+    assert "omitted relation" in record.issues[1].message
 
 
 def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:
@@ -354,7 +513,7 @@ def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:
     assert "datePublished" not in year_only.value.to_jsonld()
     assert (year_only.issues[0].path, year_only.issues[0].message) == (
         "publication_year",
-        "year-only value has no CodeMeta date representation",
+        "omitted standalone publication year because CodeMeta uses a publication date",
     )
 
     conflict = software_metadata_to_codemeta(
@@ -363,6 +522,19 @@ def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:
         )
     )
     assert conflict.issues[0].path == "publication_year"
+
+
+def test_revision_loss_is_reported_for_codemeta() -> None:
+    result = software_metadata_to_codemeta(
+        SoftwareMetadata(title="Tool", revision="abc123")
+    )
+
+    assert [(issue.path, issue.message) for issue in result.issues] == [
+        (
+            "revision",
+            "omitted source revision because CodeMeta conversion has no revision field",
+        )
+    ]
 
 
 def test_unsupported_relation_is_reported_per_element() -> None:
@@ -379,5 +551,5 @@ def test_unsupported_relation_is_reported_per_element() -> None:
 
     assert (result.issues[0].path, result.issues[0].message) == (
         "relations[0]",
-        "unsupported relation 'unknown_relation'",
+        "omitted unsupported relation 'unknown_relation'",
     )

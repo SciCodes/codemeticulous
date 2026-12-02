@@ -1,6 +1,7 @@
 from datetime import date
 
 import pytest
+from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import ValidationError
 
 from codemeticulous.cff import (
@@ -10,6 +11,7 @@ from codemeticulous.cff import (
     UrlIdentifier,
 )
 from codemeticulous.cff.convert import software_metadata_to_cff
+from codemeticulous.cff.models import Reference
 from codemeticulous.conversion import ConversionError
 from codemeticulous.models import (
     Affiliation,
@@ -20,6 +22,52 @@ from codemeticulous.models import (
     RelatedResource,
     SoftwareMetadata,
 )
+from codemeticulous.validation import cff_validator, load_cff_document
+
+
+@pytest.mark.parametrize(
+    "month, expected",
+    [("1", 1), ('"3"', 3), ("03", 3), ("3.0", 3), ("12", 12), ('"12"', 12)],
+)
+def test_reference_month_normalizes_supported_values(month: str, expected: int) -> None:
+    document = load_cff_document(
+        f"type: book\ntitle: Example\nauthors: [{{name: Group}}]\nmonth: {month}\n"
+    )
+    _validate_reference_against_cff_schema(document)
+    reference = Reference.model_validate(document)
+
+    assert type(reference.month) is int
+    assert reference.month == expected
+    assert reference.model_dump(mode="json")["month"] == expected
+
+
+@pytest.mark.parametrize("month", [0, 13, "03", "13", "3.0", True, 3.5])
+def test_reference_month_rejects_coercion_and_out_of_range_values(
+    month: object,
+) -> None:
+    document = {
+        "type": "book",
+        "title": "Example",
+        "authors": [{"name": "Group"}],
+        "month": month,
+    }
+    with pytest.raises(SchemaValidationError) as error:
+        _validate_reference_against_cff_schema(document)
+    assert list(error.value.absolute_path) == ["references", 0, "month"]
+    with pytest.raises(ValidationError, match="month"):
+        Reference.model_validate(document)
+
+
+def _validate_reference_against_cff_schema(reference: object) -> None:
+    cff_validator().validate(
+        {
+            "cff-version": "1.2.0",
+            "title": "Demo",
+            "message": "Please cite this software.",
+            "authors": [{"name": "Group"}],
+            "references": [reference],
+        }
+    )
 
 
 def person(name: str = "Ada Lovelace") -> Agent:
@@ -54,6 +102,7 @@ def test_maps_neutral_fields_and_repository_precedence() -> None:
             creators=[person()],
             date_released=date(2024, 1, 2),
             version="1.0",
+            revision="abc123",
             keywords=["example"],
             identifiers=[Identifier(value="10.1234/demo", scheme="doi")],
             repository="https://repo.example/item",
@@ -67,6 +116,7 @@ def test_maps_neutral_fields_and_repository_precedence() -> None:
     assert cff.title == "Demo"
     assert cff.abstract == "An example"
     assert cff.authors[0].family_names == "Lovelace"
+    assert cff.commit == "abc123"
     assert cff.doi == "10.1234/demo"
     assert cff.date_released == date(2024, 1, 2)
     assert str(cff.repository_code) == "https://github.com/example/demo"
@@ -99,7 +149,8 @@ def test_typed_license_and_identifiers() -> None:
     assert [item.type for item in result.value.identifiers] == ["swh", "url"]
 
 
-def test_representable_relations_become_references() -> None:
+@pytest.mark.parametrize("resource_type", ["article", "ScholarlyArticle"])
+def test_representable_relations_become_references(resource_type: str) -> None:
     result = software_metadata_to_cff(
         SoftwareMetadata(
             title="Demo",
@@ -108,7 +159,7 @@ def test_representable_relations_become_references() -> None:
                 RelatedResource(
                     relation="cites",
                     title="A paper",
-                    resource_type="article",
+                    resource_type=resource_type,
                     identifier=Identifier(value="10.1234/paper", scheme="doi"),
                     creators=[person("Grace Hopper")],
                 )
@@ -116,6 +167,7 @@ def test_representable_relations_become_references() -> None:
         )
     )
     reference = result.value.references[0]
+    assert reference.type.value == "article"
     assert reference.title == "A paper"
     assert reference.doi == "10.1234/paper"
     assert reference.authors[0].given_names == "Ada"
@@ -130,7 +182,7 @@ def test_unrepresentable_relation_has_exact_path() -> None:
         )
     )
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("relations[0].creators", "CFF references require authors")
+        ("relations[0].creators", "omitted reference because CFF requires authors")
     ]
 
 
@@ -187,8 +239,7 @@ def test_agent_and_license_losses_are_indexed() -> None:
         )
     )
     assert [issue.path for issue in result.issues] == [
-        "licenses[0]",
-        "licenses[2]",
+        "licenses",
         "creators[0].identifiers[1]",
         "creators[0].affiliations[0]",
         "creators[0].affiliations[0].identifier",
@@ -222,6 +273,8 @@ def test_nested_target_validation_is_conversion_error() -> None:
         software_metadata_to_cff(
             SoftwareMetadata(
                 title="Demo",
-                creators=[Agent(kind="person", name="A", email="not-an-email")],
+                creators=[
+                    Agent.model_construct(kind="person", name="A", email="not-an-email")
+                ],
             )
         )

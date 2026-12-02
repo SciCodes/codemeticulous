@@ -24,7 +24,7 @@ class ByAliasExcludeNoneMixin:
             return self.model_dump_json(by_alias=True, exclude_none=True)
         return super().json(by_alias=True, exclude_none=True)
 
-    def yaml(self):
+    def yaml(self) -> str:
         """return a serialized yaml string representation of the object"""
         json_dict = json.loads(self.json())
         return yaml.dump(parse_dict_dates(json_dict), sort_keys=False)

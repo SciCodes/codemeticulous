@@ -1,8 +1,16 @@
 import json
+import os
+import subprocess
+from pathlib import Path
 
+import pytest
+import yaml
 from click.testing import CliRunner
 
+import codemeticulous.skills as skills
+from codemeticulous import Cff, validate_collection, validate_document, validate_file
 from codemeticulous.cli import cli
+from codemeticulous.datacite.xml import DATACITE_NAMESPACE, XSI_NAMESPACE
 
 
 def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
@@ -22,6 +30,8 @@ def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
                 "codemeta",
                 "--to",
                 "software-metadata",
+                "--version",
+                "1",
                 "input.json",
             ],
         )
@@ -32,16 +42,284 @@ def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
     assert "author[0]:" not in result.stdout
 
 
+def test_cli_codemeta_aliases_keep_their_version_behavior(tmp_path: Path) -> None:
+    source = tmp_path / "input.json"
+    source.write_text('{"name":"Tool","@type":"SoftwareSourceCode"}', encoding="utf-8")
+    runner = CliRunner()
+    for source_name, target_name in (
+        ("codemeta", "codemeta.json"),
+        ("codemeta.json", "codemeta"),
+    ):
+        args = ["convert", "--from", source_name, "--to", target_name, str(source)]
+        unversioned = runner.invoke(cli, args)
+        assert unversioned.exit_code == 2
+        assert "--version is required" in unversioned.output
+        versioned = runner.invoke(cli, [*args, "--version", "3.0"])
+        assert versioned.exit_code == 0, versioned.output
+        assert json.loads(versioned.stdout)["name"] == "Tool"
+
+
+def test_cli_requires_explicit_opt_out_for_unprovenanced_input() -> None:
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        with open("input.json", "w", encoding="utf-8") as file:
+            json.dump({"title": "Tool"}, file)
+
+        result = runner.invoke(
+            cli,
+            [
+                "convert",
+                "--from",
+                "software-metadata",
+                "--to",
+                "software-metadata",
+                "--version",
+                "1",
+                "input.json",
+            ],
+        )
+
+    assert result.exit_code != 0
+    assert "requires --allow-unprovenanced" in result.stderr
+
+
+def test_cli_accepts_canonical_software_metadata_input() -> None:
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        with open("input.json", "w", encoding="utf-8") as file:
+            json.dump({"title": "Tool"}, file)
+
+        result = runner.invoke(
+            cli,
+            [
+                "convert",
+                "--from",
+                "software-metadata",
+                "--to",
+                "software-metadata",
+                "--version",
+                "1",
+                "--allow-unprovenanced",
+                "input.json",
+            ],
+        )
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["title"] == "Tool"
+
+
+@pytest.fixture
+def provenance_file(tmp_path: Path) -> Path:
+    collection = {
+        "metadata": {"title": "Tool"},
+        "sources": [
+            {
+                "id": "page",
+                "uri": "https://example.org/tool",
+                "kind": "project-page",
+                "retrieved_at": "2026-10-19T00:00:00Z",
+            }
+        ],
+        "fields": [
+            {
+                "path": "title",
+                "status": "retrieved",
+                "evidence": [
+                    {
+                        "source_id": "page",
+                        "value": "Tool",
+                        "acquisition": "retrieved",
+                    }
+                ],
+                "selected_evidence": 0,
+            }
+        ],
+    }
+    path = tmp_path / "provenance.json"
+    path.write_text(json.dumps(collection), encoding="utf-8-sig")
+    return path
+
+
+@pytest.mark.parametrize("destination", ["stdout", "dash", "new", "existing"])
+def test_cli_converts_provenance_to_separate_output(
+    provenance_file: Path, destination: str
+) -> None:
+    original = provenance_file.read_bytes()
+    output = provenance_file.with_name("metadata.json")
+    if destination == "existing":
+        output.write_bytes(b"old contents" * 1000)
+    args = ["convert", "-f", "collected-software-metadata", "-t", "software-metadata"]
+    args.extend(["--version", "1", str(provenance_file)])
+    if destination != "stdout":
+        args.extend(["-o", "-" if destination == "dash" else str(output)])
+
+    result = CliRunner().invoke(cli, args)
+
+    assert result.exit_code == 0, result.output
+    document = output.read_text(encoding="utf-8") if output.exists() else result.stdout
+    assert json.loads(document)["title"] == "Tool"
+    assert provenance_file.read_bytes() == original
+
+
+@pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
+def test_cli_refuses_to_overwrite_provenance(provenance_file: Path, alias: str) -> None:
+    original = provenance_file.read_bytes()
+    output = provenance_file.with_name("metadata.json")
+    if alias == "same":
+        output = provenance_file
+    elif alias == "symlink":
+        output.symlink_to(provenance_file)
+    else:
+        output.hardlink_to(provenance_file)
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "convert",
+            "-f",
+            "collected-software-metadata",
+            "-t",
+            "codemeta.json",
+            "--version",
+            "3.0",
+            "-o",
+            str(output),
+            str(provenance_file),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "--output refers to the provenance input" in result.stderr
+    assert provenance_file.read_bytes() == original
+
+
+def test_cli_writes_conversion_losses_to_new_provenance(provenance_file: Path) -> None:
+    data = json.loads(provenance_file.read_text(encoding="utf-8-sig"))
+    data["metadata"]["sizes"] = ["1 MB", "2 MB"]
+    data["fields"].append(
+        {
+            "path": "sizes",
+            "status": "retrieved",
+            "evidence": [
+                {
+                    "source_id": "page",
+                    "value": ["1 MB", "2 MB"],
+                    "acquisition": "retrieved",
+                }
+            ],
+        }
+    )
+    data["fields"].append(
+        {
+            "path": "description",
+            "status": "ambiguous",
+            "evidence": [
+                {"source_id": "page", "value": None, "acquisition": "retrieved"}
+            ],
+        }
+    )
+    provenance_file.write_text(json.dumps(data), encoding="utf-8")
+    original = provenance_file.read_bytes()
+    updated = provenance_file.with_name("updated-provenance.json")
+    args = [
+        "convert",
+        "-f",
+        "collected-software-metadata",
+        "-t",
+        "codemeta.json",
+        "--version",
+        "3.0",
+        "--provenance-output",
+        str(updated),
+        str(provenance_file),
+    ]
+    runner = CliRunner()
+
+    result = runner.invoke(cli, args)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["fileSize"] == "1 MB"
+    assert "sizes[1]" in result.stderr
+    assert provenance_file.read_bytes() == original
+    saved = validate_collection(json.loads(updated.read_text(encoding="utf-8")))
+    assert saved.metadata.sizes == ["1 MB", "2 MB"]
+    assert saved.fields[-2].evidence[0].value == ["1 MB", "2 MB"]
+    assert saved.fields[-1].evidence[0].value is None
+    (record,) = saved.transformations
+    assert (record.source_format, record.target_format, record.target_version) == (
+        "software-metadata",
+        "codemeta.json",
+        "3.0",
+    )
+    assert [issue.path for issue in record.issues] == ["sizes[1]"]
+    assert saved.with_transformations(record) == saved
+    saved_bytes = updated.read_bytes()
+    assert runner.invoke(cli, args).exit_code != 0
+    assert updated.read_bytes() == saved_bytes
+
+
 def test_cli_validate_is_independent_of_conversion_targets() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():
         with open("input.json", "w", encoding="utf-8") as file:
             json.dump({"@type": "SoftwareSourceCode", "name": "Tool"}, file)
 
-        result = runner.invoke(cli, ["validate", "--format", "codemeta", "input.json"])
+        result = runner.invoke(
+            cli,
+            [
+                "validate",
+                "--format",
+                "codemeta",
+                "--version",
+                "3.0",
+                "input.json",
+            ],
+        )
 
     assert result.exit_code == 0
-    assert "is a valid codemeta file" in result.stdout
+    assert "is valid codemeta 3.0 metadata" in result.stdout
+
+
+def test_cff_validation_rejects_duplicate_keywords(tmp_path: Path) -> None:
+    document = """cff-version: 1.2.0
+message: Please cite this software.
+title: RiverFlow
+authors:
+  - name: RiverFlow Team
+date-released: 2026-01-01
+keywords: [hydrology, hydrology]
+"""
+    path = tmp_path / "CITATION.cff"
+    path.write_text(document, encoding="utf-8")
+    args = [
+        "validate",
+        "--format",
+        "cff",
+        "--version",
+        "1.2.0",
+        "--report",
+        "jsonl",
+        str(path),
+    ]
+    runner = CliRunner()
+
+    result = runner.invoke(cli, args)
+
+    assert result.exit_code == 1
+    (finding,) = json.loads(result.stdout)["findings"]
+    assert (finding["check"], finding["pointer"], finding["keyword"]) == (
+        "cff-schema",
+        "/keywords",
+        "uniqueItems",
+    )
+    with pytest.raises(ValueError, match=r"/keywords: .*non-unique"):
+        validate_file(path, Cff())
+
+    corrected = document.replace("[hydrology, hydrology]", "[hydrology]")
+    path.write_text(corrected, encoding="utf-8")
+    assert runner.invoke(cli, args).exit_code == 0
+    validate_file(path, Cff())
+    validate_document(yaml.safe_load(corrected), Cff())
 
 
 def test_cli_convert_failure_is_nonzero() -> None:
@@ -58,6 +336,8 @@ def test_cli_convert_failure_is_nonzero() -> None:
                 "codemeta",
                 "--to",
                 "software-metadata",
+                "--version",
+                "1",
                 "input.json",
             ],
         )
@@ -66,13 +346,589 @@ def test_cli_convert_failure_is_nonzero() -> None:
     assert "Error during conversion" in result.stderr
 
 
+def test_cli_reports_conversion_issues_before_serialization_failure() -> None:
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        with open("input.json", "w", encoding="utf-8") as file:
+            json.dump(
+                {
+                    "@type": "SoftwareSourceCode",
+                    "name": "Tool",
+                    "author": {"@type": "Person", "name": "Ada Lovelace"},
+                    "publisher": {"@type": "Organization", "name": "Archive"},
+                    "datePublished": "2024-01-01",
+                    "downloadUrl": "https://example.org/download",
+                },
+                file,
+            )
+
+        result = runner.invoke(
+            cli,
+            [
+                "convert",
+                "--from",
+                "codemeta",
+                "--to",
+                "datacite.xml",
+                "--version",
+                "4.6",
+                "input.json",
+            ],
+        )
+
+    assert result.exit_code != 0
+    assert (
+        "download_url: omitted download URL because DataCite conversion does not support it"
+        in result.stderr
+    )
+    assert "DataCite XML requires a DOI identifier" in result.stderr
+
+
 def test_cli_validation_failure_is_nonzero() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():
         with open("input.json", "w", encoding="utf-8") as file:
             json.dump({"@type": "SoftwareSourceCode"}, file)
 
-        result = runner.invoke(cli, ["validate", "--format", "codemeta", "input.json"])
+        result = runner.invoke(
+            cli,
+            [
+                "validate",
+                "--format",
+                "codemeta",
+                "--version",
+                "3.0",
+                "input.json",
+            ],
+        )
 
     assert result.exit_code != 0
     assert "Failed to validate" in result.stderr
+    assert "Missing required field 'name'" in result.stderr
+
+
+def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
+    source = tmp_path / "codemeta.json"
+    output = tmp_path / "datacite.xml"
+    source.write_text(
+        json.dumps(
+            {
+                "name": "Tool",
+                "identifier": "https://doi.org/10.1234/tool",
+                "author": {"@type": "Person", "name": "Ada"},
+                "publisher": {"@type": "Organization", "name": "Press"},
+                "datePublished": "2024-01-01",
+            }
+        ),
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    for version in ("4.5", "4.6"):
+        converted = runner.invoke(
+            cli,
+            [
+                "convert",
+                "-f",
+                "codemeta",
+                "-t",
+                "datacite.xml",
+                "--version",
+                version,
+                "-o",
+                str(output),
+                str(source),
+            ],
+        )
+        assert converted.exit_code == 0, converted.output
+        validated = runner.invoke(
+            cli,
+            [
+                "validate",
+                "-f",
+                "datacite.xml",
+                "--version",
+                version,
+                "--report",
+                "jsonl",
+                str(output),
+            ],
+        )
+        assert validated.exit_code == 0, validated.output
+        assert json.loads(validated.stdout)["result"] == "pass"
+
+
+@pytest.mark.parametrize("format_name", ["datacite", "datacite.json"])
+@pytest.mark.parametrize(
+    "source_kind", ["software-metadata", "collected-software-metadata"]
+)
+def test_cli_round_trips_versioned_datacite_json(
+    tmp_path: Path, format_name: str, source_kind: str
+) -> None:
+    url = "https://example.org/tool"
+    metadata = {
+        "title": "Tool",
+        "creators": [{"kind": "person", "name": "Ada"}],
+        "publisher": {"kind": "organization", "name": "Archive"},
+        "publication_year": 2024,
+        "identifiers": [{"value": "10.1234/tool", "scheme": "DOI"}],
+        "url": url,
+    }
+    source = tmp_path / "input.json"
+    output = tmp_path / "datacite.json"
+    options = []
+    if source_kind == "collected-software-metadata":
+        data = {
+            "metadata": metadata,
+            "sources": [
+                {
+                    "id": "page",
+                    "uri": url,
+                    "kind": "release",
+                    "retrieved_at": "2026-10-19T00:00:00Z",
+                }
+            ],
+            "fields": [
+                {
+                    "path": key,
+                    "status": "retrieved",
+                    "selected_evidence": 0,
+                    "evidence": [
+                        {
+                            "source_id": "page",
+                            "value": value,
+                            "acquisition": "retrieved",
+                        }
+                    ],
+                }
+                for key, value in metadata.items()
+            ],
+        }
+    else:
+        data = metadata
+        options = ["--allow-unprovenanced"]
+    source.write_text(json.dumps(data), encoding="utf-8")
+
+    runner = CliRunner()
+    converted = runner.invoke(
+        cli,
+        [
+            "convert",
+            "--from",
+            source_kind,
+            "--to",
+            format_name,
+            "--version",
+            "4.6",
+            "--output",
+            str(output),
+            *options,
+            str(source),
+        ],
+    )
+    assert converted.exit_code == 0, converted.output
+    assert json.loads(output.read_text(encoding="utf-8"))["url"] == url
+
+    validated = runner.invoke(
+        cli, ["validate", "--format", format_name, "--version", "4.6", str(output)]
+    )
+    assert validated.exit_code == 0, validated.output
+
+
+@pytest.mark.parametrize("content", ["", "<resource"])
+def test_cli_distinguishes_malformed_and_schema_invalid_xml(
+    tmp_path: Path, content: str
+) -> None:
+    malformed = tmp_path / "malformed.xml"
+    malformed.write_text(content, encoding="utf-8")
+    invalid = tmp_path / "invalid.xml"
+    schema_url = "https://schema.datacite.org/meta/kernel-4.6/metadata.xsd"
+    invalid.write_text(
+        f'<resource xmlns="{DATACITE_NAMESPACE}" xmlns:xsi="{XSI_NAMESPACE}" '
+        f'xsi:schemaLocation="{DATACITE_NAMESPACE} {schema_url}"/>',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            "--format",
+            "datacite.xml",
+            "--version",
+            "4.6",
+            "--report",
+            "jsonl",
+            "--summary",
+            str(malformed),
+            str(invalid),
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    malformed_record, invalid_record, summary = map(
+        json.loads, result.stdout.splitlines()
+    )
+    assert malformed_record["findings"][0]["check"] == "input"
+    assert invalid_record["findings"][0]["check"] == "input-model"
+    assert summary["malformed"] == summary["failed"] == 1
+
+
+def test_cli_rejects_datacite_doctype_and_continues_validating(tmp_path: Path) -> None:
+    schema_url = "https://schema.datacite.org/meta/kernel-4.6/metadata.xsd"
+    document = f"""<resource xmlns="{DATACITE_NAMESPACE}" xmlns:xsi="{XSI_NAMESPACE}"
+      xsi:schemaLocation="{DATACITE_NAMESPACE} {schema_url}">
+      <identifier identifierType="DOI">10.1234/tool</identifier>
+      <creators><creator><creatorName>Ada</creatorName></creator></creators>
+      <titles><title>Tool</title></titles>
+      <publisher>Press</publisher>
+      <publicationYear>2024</publicationYear>
+      <resourceType resourceTypeGeneral="Software"/>
+    </resource>"""
+    with_doctype = tmp_path / "with-doctype.xml"
+    valid = tmp_path / "valid.xml"
+    with_doctype.write_text(f"<!DOCTYPE resource>\n{document}", encoding="utf-8")
+    valid.write_text(document, encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            "--format",
+            "datacite.xml",
+            "--version",
+            "4.6",
+            "--report",
+            "jsonl",
+            "--summary",
+            str(with_doctype),
+            str(valid),
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    rejected, accepted, summary = map(json.loads, result.stdout.splitlines())
+    assert rejected["file"] == str(with_doctype)
+    assert rejected["result"] == "fail"
+    assert rejected["findings"][0]["check"] == "input-model"
+    assert "DOCTYPE" in rejected["findings"][0]["message"]
+    assert accepted["file"] == str(valid)
+    assert accepted["result"] == "pass"
+    assert summary["passed"] == summary["failed"] == 1
+    assert summary["malformed"] == 0
+
+
+def _git_repository(path: Path) -> Path:
+    path.mkdir()
+    subprocess.run(
+        ["git", "init", "--quiet"],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "repository",
+        pytest.param(
+            "repository ",
+            marks=pytest.mark.skipif(os.name == "nt", reason="trailing space in path"),
+        ),
+    ],
+)
+def test_skill_install_uses_git_repository_root(
+    tmp_path: Path, monkeypatch, name: str
+) -> None:
+    runner = CliRunner()
+    repository = _git_repository(tmp_path / name)
+    nested_directory = repository / "src" / "package"
+    nested_directory.mkdir(parents=True)
+    monkeypatch.chdir(nested_directory)
+
+    result = runner.invoke(
+        cli,
+        [
+            "skill",
+            "install",
+            "research-software-metadata",
+        ],
+    )
+
+    destination = repository / ".agents" / "skills" / "research-software-metadata"
+    assert result.exit_code == 0, result.output
+    assert (destination / "SKILL.md").is_file()
+    assert (destination / "references" / "collection-contract.md").is_file()
+
+
+def test_skill_install_requires_force_to_replace_its_path(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runner = CliRunner()
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    arguments = [
+        "skill",
+        "install",
+        "research-software-metadata",
+    ]
+
+    assert runner.invoke(cli, arguments).exit_code == 0
+
+    second = runner.invoke(cli, arguments)
+
+    assert second.exit_code != 0
+    assert "already exists" in second.output
+
+    skill_root = repository / ".agents/skills"
+    installed = skill_root / "research-software-metadata"
+    stale_file = installed / "stale.txt"
+    stale_file.write_text("old contents", encoding="utf-8")
+    neighboring_skill = skill_root / "another-skill"
+    neighboring_skill.mkdir()
+    neighboring_file = neighboring_skill / "SKILL.md"
+    neighboring_file.write_text("neighboring skill", encoding="utf-8")
+
+    replaced = runner.invoke(cli, [*arguments, "--force"])
+
+    assert replaced.exit_code == 0, replaced.output
+    assert (installed / "SKILL.md").is_file()
+    assert not stale_file.exists()
+    assert neighboring_file.read_text(encoding="utf-8") == "neighboring skill"
+
+
+@pytest.mark.parametrize("with_marker", [True, False], ids=["with-marker", "empty"])
+def test_unforced_install_preserves_concurrent_destination(
+    tmp_path: Path, monkeypatch, with_marker: bool
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    name = "research-software-metadata"
+    first = repository / ".agents/skills" / name
+    competing = repository / ".claude/skills" / name
+    marker = competing / "marker.txt"
+    check_destination = skills._check_destination
+    competing_stat = None
+
+    def create_competing_directory_after_check(destination: Path, force: bool) -> None:
+        nonlocal competing_stat
+        check_destination(destination, force)
+        if destination == competing and first.is_dir():
+            destination.mkdir()
+            competing_stat = destination.stat()
+            if with_marker:
+                marker.write_bytes(b"installed by another process")
+
+    monkeypatch.setattr(
+        skills, "_check_destination", create_competing_directory_after_check
+    )
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--agent", "all"])
+
+    assert result.exit_code == 1, result.output
+    assert "already exists" in result.output
+    assert competing_stat is not None
+    assert os.path.samestat(competing_stat, competing.stat())
+    if with_marker:
+        assert list(competing.iterdir()) == [marker]
+        assert marker.read_bytes() == b"installed by another process"
+    else:
+        assert list(competing.iterdir()) == []
+    assert list(first.parent.iterdir()) == []
+    assert list(competing.parent.iterdir()) == [competing]
+
+
+def test_skill_rollback_preserves_a_replaced_install(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    name = "research-software-metadata"
+    first = repository / ".agents/skills" / name
+    second = repository / ".claude/skills" / name
+    publish = skills._rename_noreplace
+
+    def replace_first_before_second_publish(source: Path, destination: Path) -> None:
+        if destination == second:
+            first.rename(tmp_path / "initial-install")
+            first.mkdir()
+            (first / "marker").write_bytes(b"replacement")
+            second.mkdir()
+        publish(source, destination)
+
+    monkeypatch.setattr(
+        skills, "_rename_noreplace", replace_first_before_second_publish
+    )
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--agent", "all"])
+
+    assert result.exit_code == 1, result.output
+    assert "already exists" in result.output
+    assert (first / "marker").read_bytes() == b"replacement"
+    assert second.is_dir()
+
+
+def test_skill_install_all_agents(tmp_path: Path, monkeypatch) -> None:
+    runner = CliRunner()
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+
+    result = runner.invoke(
+        cli,
+        [
+            "skill",
+            "install",
+            "research-software-metadata",
+            "--agent",
+            "all",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert (repository / ".agents/skills/research-software-metadata/SKILL.md").is_file()
+    assert (repository / ".claude/skills/research-software-metadata/SKILL.md").is_file()
+
+
+def test_skill_install_requires_git_repository(tmp_path: Path, monkeypatch) -> None:
+    runner = CliRunner()
+    outside_repository = tmp_path / "not-a-repository"
+    outside_repository.mkdir()
+    monkeypatch.chdir(outside_repository)
+
+    result = runner.invoke(
+        cli,
+        ["skill", "install", "research-software-metadata"],
+    )
+
+    assert result.exit_code != 0
+    assert "must be run from inside a Git repository" in result.output
+
+
+def test_skill_install_checks_all_destinations_before_writing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    (repository / ".claude/skills/research-software-metadata").mkdir(parents=True)
+    monkeypatch.chdir(repository)
+
+    result = CliRunner().invoke(
+        cli, ["skill", "install", "research-software-metadata", "--agent", "all"]
+    )
+
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert not (repository / ".agents").exists()
+
+
+def test_skill_install_rejects_a_destination_outside_the_repository(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repository / ".agents").symlink_to(outside, target_is_directory=True)
+    monkeypatch.chdir(repository)
+
+    result = CliRunner().invoke(
+        cli, ["skill", "install", "research-software-metadata", "--force"]
+    )
+
+    assert result.exit_code == 1
+    assert "redirected from the expected path" in result.output
+    assert list(outside.iterdir()) == []
+
+
+def test_skill_force_install_rejects_the_checkout_root(
+    tmp_path: Path, monkeypatch
+) -> None:
+    name = "research-software-metadata"
+    repository = _git_repository(tmp_path / name)
+    project_file = repository / "project.txt"
+    project_file.write_text("original contents", encoding="utf-8")
+    (repository / ".agents").mkdir()
+    (repository / ".agents/skills").symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.chdir(repository)
+
+    def unexpected_rename(source: Path, target: Path) -> Path:
+        pytest.fail(f"unexpected rename during preflight: {source} to {target}")
+
+    monkeypatch.setattr(Path, "rename", unexpected_rename)
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
+
+    assert result.exit_code == 1, result.output
+    assert "redirected from the expected path" in result.output
+    assert (repository / ".git").is_dir()
+    assert project_file.read_text(encoding="utf-8") == "original contents"
+    assert list(tmp_path.iterdir()) == [repository]
+
+
+def test_skill_force_install_rejects_a_redirect_inside_the_checkout(
+    tmp_path: Path, monkeypatch
+) -> None:
+    name = "research-software-metadata"
+    repository = _git_repository(tmp_path / "repository")
+    other_directory = repository / "docs"
+    existing = other_directory / name
+    existing.mkdir(parents=True)
+    project_file = existing / "notes.txt"
+    project_file.write_text("original contents", encoding="utf-8")
+    (repository / ".agents").mkdir()
+    (repository / ".agents/skills").symlink_to(
+        other_directory, target_is_directory=True
+    )
+    monkeypatch.chdir(repository)
+
+    def unexpected_staging(*args, **kwargs):
+        pytest.fail("unexpected staging outside the expected skill directory")
+
+    monkeypatch.setattr(skills, "mkdtemp", unexpected_staging)
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
+
+    assert result.exit_code == 1, result.output
+    assert "redirected from the expected path" in result.output
+    assert project_file.read_text(encoding="utf-8") == "original contents"
+
+
+def test_skill_force_install_rejects_a_symlink_at_the_expected_path(
+    tmp_path: Path, monkeypatch
+) -> None:
+    name = "research-software-metadata"
+    repository = _git_repository(tmp_path / "repository")
+    destination = repository / ".agents/skills" / name
+    destination.parent.mkdir(parents=True)
+    destination.symlink_to(destination.name, target_is_directory=True)
+    monkeypatch.chdir(repository)
+
+    result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
+
+    assert result.exit_code == 1, result.output
+    assert "must not be a symlink" in result.output
+    assert destination.is_symlink()
+
+
+def test_skill_install_restores_previous_copies_if_replacement_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    args = ["skill", "install", "research-software-metadata", "--agent", "all"]
+    runner = CliRunner()
+    assert runner.invoke(cli, args).exit_code == 0
+    for directory in (".agents", ".claude"):
+        path = repository / directory / "skills/research-software-metadata/SKILL.md"
+        path.write_text(directory, encoding="utf-8")
+
+    rename = Path.rename
+
+    def fail_claude_replacement(source: Path, target: Path) -> Path:
+        if source.name == "new" and target.parent.parent.name == ".claude":
+            raise OSError("replacement failed")
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", fail_claude_replacement)
+    result = runner.invoke(cli, [*args, "--force"])
+
+    assert result.exit_code == 1
+    assert "replacement failed" in result.output
+    for directory in (".agents", ".claude"):
+        path = repository / directory / "skills/research-software-metadata/SKILL.md"
+        assert path.read_text(encoding="utf-8") == directory

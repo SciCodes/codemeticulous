@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-import re
 from typing import Any
-from urllib.parse import urlsplit
 
-from pydantic import ValidationError
+from pydantic import AnyUrl, TypeAdapter, ValidationError
 
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
 from codemeticulous.datacite.models import (
@@ -30,6 +28,7 @@ from codemeticulous.datacite.models import (
     NameType,
     ResourceTypeGeneral,
 )
+from codemeticulous.identifiers import doi_comparison_key, normalize_doi
 from codemeticulous.models import (
     Agent,
     Contribution,
@@ -39,21 +38,7 @@ from codemeticulous.models import (
     SoftwareMetadata,
 )
 
-
-ROLE_TYPES = {
-    "contact": ContributorType.ContactPerson,
-    "contact person": ContributorType.ContactPerson,
-    "researcher": ContributorType.Researcher,
-    "scientist": ContributorType.Researcher,
-    "editor": ContributorType.Editor,
-    "data curator": ContributorType.DataCurator,
-    "data manager": ContributorType.DataManager,
-    "project manager": ContributorType.ProjectManager,
-    "project member": ContributorType.ProjectMember,
-    "sponsor": ContributorType.Sponsor,
-    "supervisor": ContributorType.Supervisor,
-    "translator": ContributorType.Translator,
-}
+_URL_ADAPTER = TypeAdapter(AnyUrl)
 
 
 def _issue(path: str, message: str) -> ConversionIssue:
@@ -74,15 +59,8 @@ def _concrete_year(value: date | str | None) -> int | None:
 
 
 def _normalize_doi(value: str, path: str) -> str:
-    candidate = value.strip()
-    if candidate.lower().startswith("doi:"):
-        candidate = candidate[4:]
-    parsed = urlsplit(candidate)
-    if parsed.scheme in {"http", "https"}:
-        if parsed.netloc.lower() not in {"doi.org", "dx.doi.org"}:
-            raise ConversionError(f"Invalid DOI at {path}")
-        candidate = parsed.path.lstrip("/")
-    if re.fullmatch(r"10\.\d{4,9}/\S+", candidate) is None:
+    candidate = normalize_doi(value)
+    if candidate is None:
         raise ConversionError(f"Invalid DOI at {path}")
     return candidate
 
@@ -107,9 +85,7 @@ def _agent_name_parts(
     ):
         for index in range(1, len(values)):
             issues.append(
-                _issue(
-                    f"{path}.{field}[{index}]", "additional name values are unsupported"
-                )
+                _issue(f"{path}.{field}[{index}]", "kept only the first name value")
             )
     if agent.kind == "person":
         kwargs["nameType"] = NameType.Personal
@@ -117,7 +93,10 @@ def _agent_name_parts(
         kwargs["nameType"] = NameType.Organizational
     else:
         issues.append(
-            _issue(f"{path}.kind", "unknown agent kind has no DataCite name type")
+            _issue(
+                f"{path}.kind",
+                "omitted DataCite name type because the agent kind is unknown",
+            )
         )
     return kwargs
 
@@ -131,7 +110,7 @@ def _name_identifiers(
             issues.append(
                 _issue(
                     f"{path}.identifiers[{index}].scheme",
-                    "identifier scheme is required by DataCite",
+                    "omitted identifier because DataCite requires a scheme",
                 )
             )
             continue
@@ -158,7 +137,7 @@ def _affiliations(
                 issues.append(
                     _issue(
                         f"{path}.affiliations[{index}].identifier",
-                        "affiliation identifier scheme is required by DataCite",
+                        "omitted affiliation identifier because DataCite requires a scheme",
                     )
                 )
                 kwargs.pop("affiliationIdentifier")
@@ -171,9 +150,19 @@ def _person_fields(
 ) -> dict[str, Any]:
     fields = _agent_name_parts(agent, path, issues)
     if agent.email:
-        issues.append(_issue(f"{path}.email", "email is unsupported by DataCite"))
+        issues.append(
+            _issue(
+                f"{path}.email",
+                "omitted email because DataCite conversion does not support it",
+            )
+        )
     if agent.url:
-        issues.append(_issue(f"{path}.url", "agent URL is unsupported by DataCite"))
+        issues.append(
+            _issue(
+                f"{path}.url",
+                "omitted agent URL because DataCite conversion does not support it",
+            )
+        )
     fields["nameIdentifiers"] = _name_identifiers(agent, path, issues)
     fields["affiliation"] = _affiliations(agent, path, issues)
     return fields
@@ -188,19 +177,21 @@ def _contributor_type(
 ) -> ContributorType:
     if not roles:
         return ContributorType.Other
-    normalized = roles[0].strip().lower()
-    result = ROLE_TYPES.get(normalized)
+    result = ContributorType.from_role(roles[0])
     if result is None:
         issues.append(
             _issue(
                 f"{path}.roles[0]",
-                "role is not representable as a DataCite contributor type",
+                "mapped unsupported contributor role to DataCite Other",
             )
         )
         result = ContributorType.Other
     for index in range(1, len(roles)):
         issues.append(
-            _issue(f"{path}.roles[{index}]", "additional roles are unsupported")
+            _issue(
+                f"{path}.roles[{index}]",
+                "omitted additional role because DataCite accepts one contributor type",
+            )
         )
     return result
 
@@ -218,7 +209,10 @@ def _publisher(agent: Agent, path: str, issues: list[ConversionIssue]) -> Publis
     for field in ("given_names", "family_names", "email", "url"):
         if getattr(agent, field):
             issues.append(
-                _issue(f"{path}.{field}", "publisher field is unsupported by DataCite")
+                _issue(
+                    f"{path}.{field}",
+                    "omitted publisher field because DataCite conversion does not support it",
+                )
             )
     if agent.identifiers:
         first = agent.identifiers[0]
@@ -228,14 +222,14 @@ def _publisher(agent: Agent, path: str, issues: list[ConversionIssue]) -> Publis
             issues.append(
                 _issue(
                     f"{path}.identifiers[{index}]",
-                    "additional publisher identifiers are unsupported",
+                    "kept only the first publisher identifier",
                 )
             )
     for index in range(len(agent.affiliations)):
         issues.append(
             _issue(
                 f"{path}.affiliations[{index}]",
-                "publisher affiliations are unsupported",
+                "omitted publisher affiliation because DataCite conversion does not support it",
             )
         )
     return Publisher(**fields)
@@ -247,18 +241,20 @@ def _identifier_type(
     if not identifier.scheme:
         issues.append(
             _issue(
-                f"{path}.scheme", "related identifier scheme is required by DataCite"
+                f"{path}.scheme",
+                "omitted relation because DataCite requires a related identifier scheme",
             )
         )
         return None
-    normalized = identifier.scheme.lower()
-    for item in RelatedIdentifierType:
-        if item.value.lower() == normalized:
-            return item
-    issues.append(
-        _issue(f"{path}.scheme", "related identifier scheme is unsupported by DataCite")
-    )
-    return None
+    identifier_type = RelatedIdentifierType.from_scheme(identifier.scheme)
+    if identifier_type is None:
+        issues.append(
+            _issue(
+                f"{path}.scheme",
+                "omitted relation because DataCite does not support the related identifier scheme",
+            )
+        )
+    return identifier_type
 
 
 def _related(
@@ -271,42 +267,49 @@ def _related(
         identifier = Identifier(value=resource.url, scheme="URL")
     if not identifier:
         issues.append(
-            _issue(f"{path}.identifier", "related resource requires an identifier")
+            _issue(
+                f"{path}.identifier",
+                "omitted relation because DataCite requires a related identifier",
+            )
         )
         return None
     identifier_type = _identifier_type(identifier, f"{path}.identifier", issues)
     if identifier_type is None:
         return None
-    relation = {
-        "cites": RelationType.Cites,
-        "requires": RelationType.Requires,
-        "is_part_of": RelationType.IsPartOf,
-        "has_part": RelationType.HasPart,
-        "same_as": RelationType.IsIdenticalTo,
-    }.get(resource.relation)
+    relation = RelationType.from_canonical(resource.relation)
     if relation is None:
-        issues.append(_issue(path, "relation is unsupported by DataCite"))
+        issues.append(
+            _issue(
+                path, "omitted relation because DataCite conversion does not support it"
+            )
+        )
         return None
     if resource.title:
         issues.append(
-            _issue(f"{path}.title", "related resource field is unsupported by DataCite")
+            _issue(
+                f"{path}.title",
+                "omitted related resource field because DataCite conversion does not support it",
+            )
         )
     if resource.resource_type:
         issues.append(
             _issue(
                 f"{path}.resource_type",
-                "related resource field is unsupported by DataCite",
+                "omitted related resource field because DataCite conversion does not support it",
             )
         )
     if resource.url and not url_identifier:
         issues.append(
-            _issue(f"{path}.url", "related resource field is unsupported by DataCite")
+            _issue(
+                f"{path}.url",
+                "omitted related resource field because DataCite conversion does not support it",
+            )
         )
     for creator_index in range(len(resource.creators)):
         issues.append(
             _issue(
                 f"{path}.creators[{creator_index}]",
-                "related resource creators are unsupported by DataCite",
+                "omitted related resource creator because DataCite conversion does not support it",
             )
         )
     return RelatedIdentifier(
@@ -342,15 +345,27 @@ def _software_metadata_to_datacite(
         for note in value.release_notes
     )
     rights = []
-    for index, item in enumerate(value.licenses):
-        if not item.identifier and not item.name and not item.url:
-            issues.append(
-                _issue(f"licenses[{index}]", "empty license is not representable")
+    if value.license_relationship or value.license_statement:
+        issues.append(
+            _issue(
+                "licenses",
+                "omitted overall licensing terms because the DataCite rights mapping has no field for them",
             )
+        )
+    for index, item in enumerate(value.licenses):
+        if (
+            not item.identifier
+            and not item.name
+            and not item.url
+            and not item.description
+        ):
+            issues.append(_issue(f"licenses[{index}]", "omitted empty license"))
             continue
         rights.append(
             RightsListItem(
-                rights=item.name, rightsUri=item.url, rightsIdentifier=item.identifier
+                rights=": ".join(filter(None, (item.name, item.description))) or None,
+                rightsUri=item.url,
+                rightsIdentifier=item.identifier,
             )
         )
     identifiers = list(value.identifiers)
@@ -369,17 +384,19 @@ def _software_metadata_to_datacite(
         None,
     )
     doi = identifiers[doi_index].value if doi_index is not None else None
-    doi_prefix = doi.split("/", 1)[0] if doi and "/" in doi else None
-    doi_suffix = doi.split("/", 1)[1] if doi and "/" in doi else None
+    primary_doi_key = doi_comparison_key(doi) if doi is not None else None
+    doi_prefix, doi_suffix = doi.split("/", 1) if doi is not None else (None, None)
     alternate_identifiers = []
     for index, identifier in enumerate(identifiers):
         if index == doi_index:
             continue
         if (identifier.scheme or "").lower() == "doi":
+            if doi_comparison_key(identifier.value) == primary_doi_key:
+                continue
             issues.append(
                 _issue(
                     f"identifiers[{index}]",
-                    "additional DOI demoted to an alternate identifier",
+                    "kept additional DOI as a DataCite alternate identifier",
                 )
             )
         alternate_identifiers.append(
@@ -388,6 +405,12 @@ def _software_metadata_to_datacite(
                 "alternateIdentifierType": identifier.scheme or "Other",
             }
         )
+    landing_page = None
+    if value.url:
+        try:
+            landing_page = _URL_ADAPTER.validate_python(value.url)
+        except ValidationError:
+            issues.append(_issue("url", "omitted invalid DataCite landing-page URL"))
 
     dates = [
         item
@@ -399,19 +422,47 @@ def _software_metadata_to_datacite(
         if item is not None
     ]
     if value.repository:
-        issues.append(_issue("repository", "repository is unsupported by DataCite"))
+        issues.append(
+            _issue(
+                "repository",
+                "omitted repository because DataCite conversion does not support it",
+            )
+        )
+    if value.revision:
+        issues.append(
+            _issue(
+                "revision",
+                "omitted source revision because DataCite conversion does not support it",
+            )
+        )
     if value.repository_code:
         issues.append(
-            _issue("repository_code", "repository_code is unsupported by DataCite")
+            _issue(
+                "repository_code",
+                "omitted code repository because DataCite conversion does not support it",
+            )
         )
     if value.repository_artifact:
         issues.append(
             _issue(
-                "repository_artifact", "repository_artifact is unsupported by DataCite"
+                "repository_artifact",
+                "omitted artifact repository because DataCite conversion does not support it",
             )
         )
     if value.download_url:
-        issues.append(_issue("download_url", "download URL is unsupported by DataCite"))
+        issues.append(
+            _issue(
+                "download_url",
+                "omitted download URL because DataCite conversion does not support it",
+            )
+        )
+    if value.programming_languages:
+        issues.append(
+            _issue(
+                "programming_languages",
+                "listed programming languages as DataCite formats without distinguishing them",
+            )
+        )
 
     creators = [
         _creator(agent, f"creators[{index}]", issues)
@@ -431,7 +482,7 @@ def _software_metadata_to_datacite(
         "doi": doi,
         "prefix": doi_prefix,
         "suffix": doi_suffix,
-        "url": value.url,
+        "url": landing_page,
         "types": Types(
             resourceType=value.category,
             resourceTypeGeneral=ResourceTypeGeneral.Software,

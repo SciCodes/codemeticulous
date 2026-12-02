@@ -5,15 +5,32 @@ The neutral `SoftwareMetadata` model is the hub for the currently supported
 outbound graph:
 
 ```text
-codemeta -> software-metadata
-         -> codemeta
-         -> cff
-         -> datacite
+codemeta -------------------\
+software-metadata -----------> software-metadata -> codemeta
+collected-software-metadata -/                    -> cff
+                                                  -> datacite
 ```
 
-CodeMeta 3.0 is the supported input format for conversion. Conversions return
-a `ConversionResult` with a target model in `value` and ordered `issues` that
-describe non-fatal information loss.
+CodeMeta 3.0, canonical `SoftwareMetadata` version 1, and the provenance-bearing
+`CollectedSoftwareMetadata` contract are supported inputs. Target versions are CodeMeta 3.0, CFF 1.2.0, and
+DataCite 4.5 or 4.6.
+Versioned DataCite XML output is validated offline against the requested XSD.
+Existing CLI conversions from CodeMeta can omit `--version` to retain their
+original output format. Conversions return a `ConversionResult`; its `value` is the target model
+and its ordered `issues` describe non-fatal information loss.
+
+## Choosing an export format
+
+| Purpose | Format |
+| --- | --- |
+| General software metadata | CodeMeta 3.0 JSON-LD (`codemeta.json`), the default recommendation |
+| DOI registration | DataCite XML, using the version required by the registration workflow |
+| Software citation | Citation File Format 1.2.0 (`CITATION.cff`) |
+
+CodeMeta and DataCite are the richer exports, and each preserves different
+parts of the collection. Keep `provenance.json` as the full-fidelity record
+alongside the exports. It retains the canonical metadata, source evidence,
+unresolved conflicts, and reported transformation losses.
 
 ## Installation
 
@@ -45,11 +62,13 @@ image from a local checkout, run `docker build -t codemeticulous:local .`.
 ## Python API
 
 ```python
-from codemeticulous import convert
+from codemeticulous import Cff, MetadataFormat, convert, serialize, validate_document
+
+target = Cff()
 
 result = convert(
-    "codemeta",
-    "cff",
+    MetadataFormat.CODEMETA,
+    target,
     {
         "@type": "SoftwareSourceCode",
         "name": "My Tool",
@@ -57,25 +76,107 @@ result = convert(
     },
 )
 
-print(result.value)
+document = serialize(result.value, target)
+validate_document(document, target)
+print(document)
 for issue in result.issues:
     print(issue.path, issue.message)
 ```
 
-Input validation and target construction failures raise `ConversionError`.
+Use a `MetadataFormat` enum and a typed target for a precise return type. `Cff()` selects
+CFF 1.2.0, `CodeMetaJson()` selects CodeMeta 3.0, and `SoftwareMetadataJson()`
+selects the canonical model's version 1. `DataCiteJson()` uses the DataCite 4.6
+JSON model. For XML, choose a `DataCiteVersion` when constructing
+`DataCiteXml`. Reuse the target for conversion, serialization, and validation.
+For names read from configuration, use two strings, for example
+`convert(source_format="codemeta", target="cff", source_data=data)`. This form
+accepts the CLI's source names and fixed-version target names. `"datacite"`
+selects DataCite JSON. Unknown names and mixed string/typed arguments raise
+`ConversionError` before metadata processing. Use the typed form for DataCite XML.
+
+Source validation and target model construction failures raise `ConversionError`.
 Issues are warnings: they do not make a successful conversion fail.
+
+When converting CodeMeta to CFF or DataCite, Codemeticulous uses the DOI in
+`@id` as the primary DOI if present, with a DOI from `identifier` as a
+fallback. Use the release DOI in `@id` for a release record, or the concept
+DOI for a project-level record. If `@id` and `identifier` contain distinct
+DOIs, conversion warns that their relationship is unclear and uses the DOI
+from `@id`.
+
+## Structured agent collection
+
+Agents and other metadata providers can return a canonical, provenance-bearing
+collection without depending on a particular LLM SDK:
+
+```python
+from codemeticulous import (
+    CodeMetaJson,
+    MetadataFormat,
+    collection_json_schema,
+    convert,
+    validate_collection,
+)
+
+schema = collection_json_schema()  # Supply this to a structured-output provider.
+collected = validate_collection(provider_output)
+
+target = CodeMetaJson()
+result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
+provenance = collected.with_transformations(*result.transformations)
+```
+
+The collection contract requires supporting evidence for every populated
+`SoftwareMetadata` field and preserves retrieved, inferred, ambiguous,
+conflicting, and missing classifications separately from target serialization.
+Keep all agreeing sources in `evidence`. Only a resolved disagreement requires
+`selected_evidence` and an `authority_rule`.
+Passing the complete contract as `collected-software-metadata` validates that
+boundary again immediately before conversion. Save the augmented collection as
+`provenance.json` and give the generated artifact a separate output path.
+Each transformation records the source format, target format and version, and
+reported issues. The collection keeps the canonical values and their evidence
+even when an export cannot express them. For a lossy direct CodeMeta import,
+`result.transformations` also retains the submitted CodeMeta values. Pass those
+records to `with_transformations` when assembling the object's collection.
+The CLI requires an explicit `--allow-unprovenanced` opt-out before it accepts
+raw `software-metadata`; the Python API retains direct canonical input for
+trusted library callers.
 
 ## Command line
 
 ```bash
-codemeticulous convert --from codemeta --to cff codemeta.json > CITATION.cff
-codemeticulous validate --format cff CITATION.cff
+mkdir -p output
+codemeticulous convert --from codemeta --to datacite.xml --version 4.6 --output output/datacite.xml input.json
+codemeticulous validate --format datacite.xml --version 4.6 output/datacite.xml
+
+codemeticulous convert --from collected-software-metadata --to codemeta.json --version 3.0 \
+  --output output/codemeta.json --provenance-output output/provenance.json provenance.json
+
+codemeticulous validate --format codemeta.json --version 3.0 output/codemeta.json
 ```
 
+Use `datacite.json` (or `datacite`) for DataCite JSON 4.6, and `datacite.xml`
+for DataCite XML 4.5 or 4.6. The format name selects the representation and
+`--version` selects its schema version. A landing-page URL is written as `url`
+in JSON and as a URL alternate identifier in XML.
+DataCite XML validation rejects `DOCTYPE` declarations.
+
 Conversion issues are printed to stderr while the target document is printed
-to stdout. Invalid input, unsupported directions, validation failures, and
+to stdout. Use `--provenance-output` with collected input to save a new copy
+of the sidecar with those issues appended. The destination must be a new file.
+Invalid input, unsupported directions, validation failures, and
 serialization failures exit nonzero. `validate` is independent of conversion
 and supports format-specific validation for CodeMeta, CFF, and DataCite.
+The CLI and Python validators check CFF documents offline against the bundled
+CFF 1.2.0 JSON Schema.
+
+The canonical record keeps all licenses and can retain the source wording in
+`license_statement`. Set `license_relationship` to `OR` only when the source
+offers a choice for the whole work. CFF then lists the alternatives if all
+have identifiers supported by its schema. With a bare list, cumulative terms,
+or component-specific licensing, the converter omits the CFF license fields
+and warns so the written terms can be reported.
 
 To apply a community JSON Schema to one or more CodeMeta files:
 
@@ -94,6 +195,42 @@ schema, supported formats, and exit codes.
 `--discover ROOT` recursively finds `codemeta.json` files. Repeat
 `--exclude GLOB` to skip matching directory subtrees. `--summary` reports
 collection totals and ranks validation findings by affected file count.
+
+## Agent skill
+
+`research-software-metadata` skill teaches an agent to resolve a
+research software identifier, collect and reconcile source metadata with
+field-level provenance, select a supported
+metadata adapter, invoke the versioned library interface, validate the result,
+and report conflicts or missing data without fabrication. CodeMeta JSON,
+Citation File Format, and DataCite XML are the initial adapters rather than the
+boundary of the skill.
+
+Run the install command from anywhere inside a Git checkout with Git and
+Codemeticulous available:
+
+```bash
+uv run codemeticulous skill install research-software-metadata
+```
+
+The command discovers the repository root with Git and installs the skill at
+`.agents/skills/research-software-metadata`.
+
+```bash
+uv run codemeticulous skill install research-software-metadata --agent all
+```
+
+| Coding agent | CLI option | Skill directory |
+| --- | --- | --- |
+| Codex | `--agent codex` (default) | `.agents/skills` |
+| GitHub Copilot | `--agent copilot` | `.agents/skills` |
+| Claude Code | `--agent claude` | `.claude/skills` |
+| All supported agents | `--agent all` | `.agents/skills` and `.claude/skills` |
+
+Skill destinations must resolve to their listed paths inside the checkout.
+An install without `--force` requires filesystem support for an atomic
+no-replace rename. If another install creates the directory first, its copy wins
+and the competing command reports that the destination already exists.
 
 ## Tests
 

@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from functools import cache
+from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
 
-from jsonschema import Draft202012Validator, FormatChecker
-from jsonschema.exceptions import ValidationError as SchemaValidationError
+import yaml
+from jsonschema import Draft7Validator, Draft202012Validator, FormatChecker
+from jsonschema.exceptions import SchemaError, ValidationError as SchemaValidationError
 from pydantic import BaseModel, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema
+
+from codemeticulous.datacite.xml import validate_datacite_xml
+from codemeticulous.targets import Cff, DataCiteXml, ModelT, Target
 
 if TYPE_CHECKING:
     from referencing._core import Resolver
@@ -32,7 +38,7 @@ def _reject_json_constant(value: str) -> Never:
 
 
 def load_json(path: Path) -> object:
-    with path.open(encoding="utf-8") as file:
+    with path.open(encoding="utf-8-sig") as file:
         return json.load(file, parse_constant=_reject_json_constant)
 
 
@@ -66,6 +72,8 @@ def _check_references(
 
 def load_profile(path: Path) -> tuple[str, Draft202012Validator]:
     schema = load_json(path)
+    if not isinstance(schema, (dict, bool)):
+        raise SchemaError("A JSON Schema must be an object or a boolean")
     Draft202012Validator.check_schema(schema)
     registry = Registry()
     resource = DRAFT202012.create_resource(schema)
@@ -84,16 +92,18 @@ def _pointer(path: Iterable[str | int]) -> str:
     )
 
 
-def schema_finding(error: SchemaValidationError) -> Finding:
+def schema_finding(
+    error: SchemaValidationError, check: str = "community-schema"
+) -> Finding:
     finding: Finding = {
-        "check": "community-schema",
+        "check": check,
         "pointer": _pointer(error.absolute_path),
         "message": error.message,
     }
-    if error.validator is not None:
+    if isinstance(error.validator, str):
         finding["keyword"] = error.validator
     if error.context:
-        finding["details"] = [schema_finding(child) for child in error.context]
+        finding["details"] = [schema_finding(child, check) for child in error.context]
     return finding
 
 
@@ -131,3 +141,75 @@ def model_findings(model: type[BaseModel], data: object) -> list[Finding]:
             )
         return findings
     return []
+
+
+class _CffLoader(yaml.SafeLoader):
+    """Keep YAML timestamps as strings for the CFF JSON Schema."""
+
+
+_CffLoader.add_constructor(
+    "tag:yaml.org,2002:timestamp",
+    yaml.SafeLoader.yaml_constructors["tag:yaml.org,2002:str"],
+)
+
+
+def load_cff_document(document: str | bytes | Mapping[str, object]) -> object:
+    if isinstance(document, Mapping):
+        # Mappings from safe_load may already contain Python dates, even in references.
+        document = yaml.safe_dump(dict(document))
+    return yaml.load(document, Loader=_CffLoader)
+
+
+@cache
+def cff_validator() -> Draft7Validator:
+    resource = files("codemeticulous.cff").joinpath("schemas", "1.2.0", "schema.json")
+    return Draft7Validator(
+        json.loads(resource.read_text(encoding="utf-8")),
+        format_checker=FormatChecker(formats=("date", "uri")),
+        registry=Registry(),
+    )
+
+
+def validate_document(
+    document: str | bytes | Mapping[str, object], target: Target[ModelT]
+) -> None:
+    if not isinstance(target, Target):
+        raise ValueError("target must be a Target")
+    if isinstance(target, DataCiteXml):
+        if isinstance(document, Mapping):
+            raise ValueError("DataCite validation expects an XML document")
+        validate_datacite_xml(document, target.version)
+        return
+
+    try:
+        if isinstance(target, Cff):
+            cff_validator().validate(load_cff_document(document))
+            return
+        if isinstance(document, Mapping):
+            data = dict(document)
+        else:
+            data = json.loads(document, parse_constant=_reject_json_constant)
+        target.model.model_validate(data)
+    except SchemaValidationError as exc:
+        path = _pointer(exc.absolute_path) or "(root)"
+        raise ValueError(
+            f"Invalid {target.name} {target.version.value} document at {path}: {exc.message}"
+        ) from exc
+    except (
+        json.JSONDecodeError,
+        yaml.YAMLError,
+        ValidationError,
+        TypeError,
+        RecursionError,
+    ) as exc:
+        raise ValueError(
+            f"Invalid {target.name} {target.version.value} document: {exc}"
+        ) from exc
+
+
+def validate_file(path: str | Path, target: Target[ModelT]) -> None:
+    try:
+        document = Path(path).read_bytes()
+    except OSError as exc:
+        raise ValueError(f"Failed to load file: {path}. {exc}") from exc
+    validate_document(document, target)

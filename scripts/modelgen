@@ -3,6 +3,19 @@
 # wrapper for datamodel-codegen
 # generates pydantic v2 models from a schema file
 
+set -e
+
+script_dir=$(dirname "$0")
+args=()
+if [[ "$1" -ef "$script_dir/../schema/cff/1.2.0/schema.json" ]]; then
+    args+=(--model-name-map "$script_dir/cff-model-names.json")
+    # Use one normalizing type for both schema branches of Reference.month.
+    args+=(--type-overrides '{"Month":"codemeticulous.cff.types.PublicationMonth","Month1":"codemeticulous.cff.types.PublicationMonth"}')
+    args+=(--remove-unused-models-beside-type-overrides)
+elif [[ "$1" -ef "$script_dir/../schema/datacite/schema46.json" ]]; then
+    args+=(--model-name-map "$script_dir/datacite-model-names.json")
+fi
+
 # generate models
 datamodel-codegen --input "$1" --output "$2/model.gen.py" \
     --output-model-type pydantic_v2.BaseModel \
@@ -12,7 +25,7 @@ datamodel-codegen --input "$1" --output "$2/model.gen.py" \
     --use-default-kwarg \
     --enum-field-as-literal one \
     --use-field-description \
-    --disable-timestamp
+    --disable-timestamp "${args[@]}"
 
 # run formatter
 black "$2/model.gen.py"
