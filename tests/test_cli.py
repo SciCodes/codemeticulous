@@ -423,7 +423,7 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     runner = CliRunner()
-    for version in ("4.5", "4.6"):
+    for version in ("4.5", "4.6", "4.7"):
         converted = runner.invoke(
             cli,
             [
@@ -455,6 +455,37 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
         )
         assert validated.exit_code == 0, validated.output
         assert json.loads(validated.stdout)["result"] == "pass"
+
+
+@pytest.mark.parametrize("version", ["4.5", "4.6", "4.7"])
+def test_cli_validates_datacite_47_resource_type_by_version(
+    tmp_path: Path, version: str
+) -> None:
+    document = tmp_path / "poster.xml"
+    schema_url = f"https://schema.datacite.org/meta/kernel-{version}/metadata.xsd"
+    document.write_text(
+        f'<resource xmlns="{DATACITE_NAMESPACE}" xmlns:xsi="{XSI_NAMESPACE}" '
+        f'xsi:schemaLocation="{DATACITE_NAMESPACE} {schema_url}">'
+        '<identifier identifierType="DOI">10.1234/poster</identifier>'
+        "<creators><creator><creatorName>Ada</creatorName></creator></creators>"
+        "<titles><title>Research poster</title></titles>"
+        "<publisher>Press</publisher>"
+        "<publicationYear>2024</publicationYear>"
+        '<resourceType resourceTypeGeneral="Poster">Poster</resourceType>'
+        "</resource>",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["validate", "--format", "datacite.xml", "--version", version, str(document)],
+    )
+
+    if version == "4.7":
+        assert result.exit_code == 0, result.output
+    else:
+        assert result.exit_code == 1, result.output
+        assert "resourceTypeGeneral" in result.stderr
+        assert "Poster" in result.stderr
 
 
 @pytest.mark.parametrize("format_name", ["datacite", "datacite.json"])

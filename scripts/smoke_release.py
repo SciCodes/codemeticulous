@@ -106,6 +106,7 @@ def main() -> None:
             ("cff", "CITATION.cff", ()),
             ("datacite.xml", "datacite-4.5.xml", ("--version", "4.5")),
             ("datacite.xml", "datacite-4.6.xml", ("--version", "4.6")),
+            ("datacite.xml", "datacite-4.7.xml", ("--version", "4.7")),
         ):
             subprocess.run(
                 [

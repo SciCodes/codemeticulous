@@ -12,8 +12,8 @@ collected-software-metadata -/                    -> cff
 ```
 
 CodeMeta 3.0, canonical `SoftwareMetadata` version 1, and the provenance-bearing
-`CollectedSoftwareMetadata` contract are supported inputs. Target versions are CodeMeta 3.0, CFF 1.2.0, and
-DataCite 4.5 or 4.6.
+`CollectedSoftwareMetadata` contract are supported inputs. Target versions are
+CodeMeta 3.0, CFF 1.2.0, DataCite JSON 4.6, and DataCite XML 4.5, 4.6, or 4.7.
 Versioned DataCite XML output is validated offline against the requested XSD.
 Existing CLI conversions from CodeMeta can omit `--version` to retain their
 original output format. Conversions return a `ConversionResult`; its `value` is the target model
@@ -147,8 +147,8 @@ trusted library callers.
 
 ```bash
 mkdir -p output
-codemeticulous convert --from codemeta --to datacite.xml --version 4.6 --output output/datacite.xml input.json
-codemeticulous validate --format datacite.xml --version 4.6 output/datacite.xml
+codemeticulous convert --from codemeta --to datacite.xml --version 4.7 --output output/datacite.xml input.json
+codemeticulous validate --format datacite.xml --version 4.7 output/datacite.xml
 
 codemeticulous convert --from collected-software-metadata --to codemeta.json --version 3.0 \
   --output output/codemeta.json --provenance-output output/provenance.json provenance.json
@@ -157,7 +157,7 @@ codemeticulous validate --format codemeta.json --version 3.0 output/codemeta.jso
 ```
 
 Use `datacite.json` (or `datacite`) for DataCite JSON 4.6, and `datacite.xml`
-for DataCite XML 4.5 or 4.6. The format name selects the representation and
+for DataCite XML 4.5, 4.6, or 4.7. The format name selects the representation and
 `--version` selects its schema version. A landing-page URL is written as `url`
 in JSON and as a URL alternate identifier in XML.
 DataCite XML validation rejects `DOCTYPE` declarations.

@@ -45,3 +45,4 @@ class CffVersion(Enum):
 class DataCiteVersion(Enum):
     V4_5 = "4.5"
     V4_6 = "4.6"
+    V4_7 = "4.7"

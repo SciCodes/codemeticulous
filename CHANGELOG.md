@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Export and validate DataCite XML 4.7 with bundled offline schemas.
+
 ## [0.1.0]
 
 - Validate CodeMeta 3.0, Citation File Format, and DataCite metadata.

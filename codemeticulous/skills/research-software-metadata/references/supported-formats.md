@@ -9,7 +9,7 @@ adapter and this registry records how to invoke it.
 | --- | --- | --- | --- |
 | `codemeta.json` | CodeMeta | `3.0` | JSON-LD |
 | `cff` | Citation File Format | `1.2.0` | YAML (`CITATION.cff`) |
-| `datacite.xml` | DataCite Metadata Schema | `4.5`, `4.6` | XML |
+| `datacite.xml` | DataCite Metadata Schema | `4.5`, `4.6`, `4.7` | XML |
 
 The converter accepts CodeMeta 3.0, canonical SoftwareMetadata 1, or a validated
 `CollectedSoftwareMetadata` contract as input. Agent workflows must use
@@ -71,10 +71,10 @@ license fields and report the source's written terms and location. Canonical
 repository and avoid duplicating it into `repository` without distinct
 evidence. Email values must be plain addresses rather than Markdown links.
 
-## DataCite XML 4.5 or 4.6
+## DataCite XML 4.5, 4.6, and 4.7
 
-Use target `datacite.xml` with version `4.5` or `4.6` according to the request
-or the registration workflow, and an output such as `OUTPUT/datacite.xml`.
+Use target `datacite.xml` with version `4.5`, `4.6`, or `4.7` according to the
+request or the registration workflow, and an output such as `OUTPUT/datacite.xml`.
 
 DataCite XML requires an identifier, at least one creator, a publisher, a publication year, and a resource type. The current normalized model supplies the XML identifier from a DOI. If any required value cannot be established, stop and report it as missing rather than manufacturing a placeholder.
 
