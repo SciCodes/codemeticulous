@@ -60,7 +60,7 @@ def _agent(agent: Agent, path: str, issues: list[ConversionIssue]) -> Person | E
             issues.append(
                 _issue(
                     f"{path}.identifiers[{index}]",
-                    "additional agent identifier is unsupported in CFF",
+                    "omitted agent identifier because CFF exports only the first ORCID",
                 )
             )
     if agent.kind == "person":
@@ -71,7 +71,7 @@ def _agent(agent: Agent, path: str, issues: list[ConversionIssue]) -> Person | E
                 issues.append(
                     _issue(
                         f"{path}.affiliations[{index}]",
-                        "additional affiliation is unsupported in CFF",
+                        "omitted additional affiliation because CFF accepts one affiliation name per person",
                     )
                 )
             for index, affiliation in enumerate(agent.affiliations):
@@ -79,7 +79,7 @@ def _agent(agent: Agent, path: str, issues: list[ConversionIssue]) -> Person | E
                     issues.append(
                         _issue(
                             f"{path}.affiliations[{index}].identifier",
-                            "affiliation identifier is unsupported in CFF",
+                            "omitted affiliation identifier because CFF accepts affiliation names only",
                         )
                     )
         if agent.given_names:
@@ -94,30 +94,30 @@ def _agent(agent: Agent, path: str, issues: list[ConversionIssue]) -> Person | E
             issues.append(
                 _issue(
                     f"{path}.affiliations[{index}]",
-                    "organization affiliation is unsupported in CFF",
+                    "omitted affiliation because CFF entities do not have an affiliation field",
                 )
             )
             if affiliation.identifier:
                 issues.append(
                     _issue(
                         f"{path}.affiliations[{index}].identifier",
-                        "affiliation identifier is unsupported in CFF",
+                        "omitted affiliation identifier because CFF accepts affiliation names only",
                     )
                 )
         return Entity(**kwargs)
-    issues.append(_issue(path, "unknown agent kind represented as a CFF entity"))
+    issues.append(_issue(path, "mapped unknown agent kind to a CFF entity"))
     for index, affiliation in enumerate(agent.affiliations):
         issues.append(
             _issue(
                 f"{path}.affiliations[{index}]",
-                "organization affiliation is unsupported in CFF",
+                "omitted affiliation because CFF entities do not have an affiliation field",
             )
         )
         if affiliation.identifier:
             issues.append(
                 _issue(
                     f"{path}.affiliations[{index}].identifier",
-                    "affiliation identifier is unsupported in CFF",
+                    "omitted affiliation identifier because CFF accepts affiliation names only",
                 )
             )
     return Entity(**kwargs)
@@ -175,7 +175,7 @@ def _licenses(
         issues.append(
             _issue(
                 path,
-                f"CFF license omitted: {reason}. Consult the source's written licensing terms.",
+                f"omitted CFF license fields because of {reason}. Consult the source's written licensing terms",
             )
         )
         return None, None
@@ -199,13 +199,13 @@ def _licenses(
         ):
             if metadata.license_statement:
                 return omit(
-                    "the URL does not establish the stated SPDX identifier",
+                    "an unverified SPDX identifier for the license URL",
                     "licenses[0]",
                 )
             issues.append(
                 _issue(
                     "licenses[0]",
-                    "CFF retains the license URL because it does not establish the stated SPDX identifier.",
+                    "kept the license URL and omitted the unverified SPDX identifier",
                 )
             )
             return None, item.url
@@ -220,7 +220,8 @@ def _licenses(
         operator, declared_ids = statement
         if operator is None and len(declared_ids) > 1:
             return omit(
-                "CFF cannot encode a combination of AND and OR", "license_statement"
+                "a combination of AND and OR in the licensing terms",
+                "license_statement",
             )
         recorded_ids = {
             identifier or item.identifier
@@ -228,7 +229,8 @@ def _licenses(
         }
         if set(declared_ids) != recorded_ids or relationship not in (None, operator):
             return omit(
-                "the statement and canonical licenses disagree", "license_statement"
+                "a disagreement between the license statement and the canonical licenses",
+                "license_statement",
             )
         relationship = operator
 
@@ -239,16 +241,16 @@ def _licenses(
         if len(alternatives) == 1 and None not in identifiers and not written_terms:
             return alternatives[0], None
         if relationship is None:
-            return omit("the relationship between the licenses is unclear")
+            return omit("unclear terms about the relationship between the licenses")
         if relationship == "AND":
-            return omit("the source requires AND and CFF license lists mean OR")
+            return omit("terms that require AND while CFF license lists mean OR")
         if None in identifiers:
-            return omit("at least one alternative has no CFF 1.2.0 SPDX identifier")
+            return omit("at least one alternative with no CFF 1.2.0 SPDX identifier")
         if written_terms:
             issues.append(
                 _issue(
                     "licenses",
-                    "The source also supplies written licensing terms; retain them in the accompanying report.",
+                    "exported the SPDX alternatives without the source's written licensing terms",
                 )
             )
         return alternatives, None
@@ -256,13 +258,18 @@ def _licenses(
     if written_terms:
         if licenses and not alternatives and licenses[0].url:
             return None, licenses[0].url
-        return omit("refer to the complete written license statement")
+        return omit("written terms that require the complete license statement")
     if alternatives:
         return alternatives[0], None
     if licenses:
         if licenses[0].url:
             return None, licenses[0].url
-        issues.append(_issue("licenses[0]", "license is not representable in CFF"))
+        issues.append(
+            _issue(
+                "licenses[0]",
+                "omitted license because CFF requires a supported SPDX identifier or a license URL",
+            )
+        )
     return None, None
 
 
@@ -271,14 +278,21 @@ def _reference(
 ) -> Reference | None:
     if resource.relation not in {"cites", "requires"}:
         issues.append(
-            _issue(path, f"relation {resource.relation!r} is not representable in CFF")
+            _issue(
+                path,
+                f"omitted relation {resource.relation!r} because CFF conversion does not support it",
+            )
         )
         return None
     if not resource.title:
-        issues.append(_issue(f"{path}.title", "CFF references require a title"))
+        issues.append(
+            _issue(f"{path}.title", "omitted reference because CFF requires a title")
+        )
         return None
     if not resource.creators:
-        issues.append(_issue(f"{path}.creators", "CFF references require authors"))
+        issues.append(
+            _issue(f"{path}.creators", "omitted reference because CFF requires authors")
+        )
         return None
     reference_type = ReferenceType.from_canonical(resource.resource_type or "")
     if reference_type is None:
@@ -287,14 +301,14 @@ def _reference(
             issues.append(
                 _issue(
                     f"{path}.resource_type",
-                    "unsupported resource type mapped to CFF generic reference",
+                    "mapped unsupported resource type to a generic CFF reference",
                 )
             )
     if resource.relation == "requires":
         issues.append(
             _issue(
                 f"{path}.relation",
-                "CFF reference does not preserve requires dependency semantics",
+                "exported dependency as a CFF reference without its dependency relation",
             )
         )
     kwargs: dict[str, Any] = {
@@ -317,7 +331,7 @@ def _reference(
             issues.append(
                 _issue(
                     f"{path}.identifier",
-                    "identifier type is not representable on a CFF reference",
+                    "omitted identifier because CFF references do not support its type",
                 )
             )
     return Reference(**kwargs)
@@ -343,7 +357,9 @@ def _convert(value: SoftwareMetadata) -> ConversionResult[CitationFileFormat]:
     )
     for path, item in unsupported:
         if item:
-            issues.append(_issue(path, "canonical value is not representable in CFF"))
+            issues.append(
+                _issue(path, "omitted field because CFF conversion does not support it")
+            )
     identifiers: list[CffIdentifier] = []
     doi: str | None = None
     for index, item in enumerate(value.identifiers):
@@ -355,7 +371,7 @@ def _convert(value: SoftwareMetadata) -> ConversionResult[CitationFileFormat]:
                 issues.append(
                     _issue(
                         f"identifiers[{index}]",
-                        "only the first DOI is supported as the primary CFF DOI",
+                        "kept additional DOI in the CFF identifiers list",
                     )
                 )
             identifiers.append(mapped)
@@ -364,11 +380,17 @@ def _convert(value: SoftwareMetadata) -> ConversionResult[CitationFileFormat]:
     url = value.url or value.download_url
     if value.url and value.download_url:
         issues.append(
-            _issue("download_url", "url takes precedence over download_url in CFF")
+            _issue(
+                "download_url",
+                "omitted download URL because the landing-page URL takes precedence in CFF",
+            )
         )
     elif value.download_url:
         issues.append(
-            _issue("download_url", "CFF url does not identify the link as a download")
+            _issue(
+                "download_url",
+                "used the download URL as the CFF url without identifying it as a download",
+            )
         )
 
     references: list[Reference] = []

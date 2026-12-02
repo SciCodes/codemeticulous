@@ -19,6 +19,19 @@ Existing CLI conversions from CodeMeta can omit `--version` to retain their
 original output format. Conversions return a `ConversionResult`; its `value` is the target model
 and its ordered `issues` describe non-fatal information loss.
 
+## Choosing an export format
+
+| Purpose | Format |
+| --- | --- |
+| General software metadata | CodeMeta 3.0 JSON-LD (`codemeta.json`), the default recommendation |
+| DOI registration | DataCite XML, using the version required by the registration workflow |
+| Software citation | Citation File Format 1.2.0 (`CITATION.cff`) |
+
+CodeMeta and DataCite are the richer exports, and each preserves different
+parts of the collection. Keep `provenance.json` as the full-fidelity record
+alongside the exports. It retains the canonical metadata, source evidence,
+unresolved conflicts, and reported transformation losses.
+
 ## Installation
 
 ```bash
@@ -98,8 +111,7 @@ collection without depending on a particular LLM SDK:
 
 ```python
 from codemeticulous import (
-    DataCiteVersion,
-    DataCiteXml,
+    CodeMetaJson,
     MetadataFormat,
     collection_json_schema,
     convert,
@@ -109,7 +121,7 @@ from codemeticulous import (
 schema = collection_json_schema()  # Supply this to a structured-output provider.
 collected = validate_collection(provider_output)
 
-target = DataCiteXml(DataCiteVersion.V4_6)
+target = CodeMetaJson()
 result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
 provenance = collected.with_transformations(*result.transformations)
 ```
@@ -134,12 +146,14 @@ trusted library callers.
 ## Command line
 
 ```bash
+mkdir -p output
 codemeticulous convert --from codemeta --to datacite.xml --version 4.6 --output output/datacite.xml input.json
-
-codemeticulous convert --from collected-software-metadata --to cff --version 1.2.0 \
-  --output output/CITATION.cff --provenance-output output/provenance.json provenance.json
-
 codemeticulous validate --format datacite.xml --version 4.6 output/datacite.xml
+
+codemeticulous convert --from collected-software-metadata --to codemeta.json --version 3.0 \
+  --output output/codemeta.json --provenance-output output/provenance.json provenance.json
+
+codemeticulous validate --format codemeta.json --version 3.0 output/codemeta.json
 ```
 
 Use `datacite.json` (or `datacite`) for DataCite JSON 4.6, and `datacite.xml`

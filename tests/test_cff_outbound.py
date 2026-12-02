@@ -182,7 +182,7 @@ def test_unrepresentable_relation_has_exact_path() -> None:
         )
     )
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("relations[0].creators", "CFF references require authors")
+        ("relations[0].creators", "omitted reference because CFF requires authors")
     ]
 
 

@@ -119,7 +119,7 @@ def test_untyped_author_string_is_explicitly_preserved() -> None:
     assert result.value.creators[0].name == "Unknown author"
     assert (result.issues[0].path, result.issues[0].message) == (
         "author[0]",
-        "untyped agent string mapped to kind 'unknown'",
+        "mapped untyped agent string to an agent with unknown kind",
     )
 
 
@@ -134,7 +134,7 @@ def test_unknown_agent_kind_reverses_to_string_with_issue() -> None:
     assert result.value.to_jsonld()["author"] == ["Unknown author"]
     assert (result.issues[0].path, result.issues[0].message) == (
         "creators[0]",
-        "unknown agent kind emitted as a string",
+        "exported the agent name as text because its kind is unknown",
     )
 
 
@@ -194,7 +194,7 @@ def test_conflicting_actor_records_keep_role_unresolved() -> None:
     )
     assert (result.issues[-1].path, result.issues[-1].message) == (
         "author[2]",
-        "role refers to conflicting actor records",
+        "left role unresolved because its actor records conflict",
     )
     assert result.transformations[0].source_data == source
 
@@ -255,7 +255,7 @@ def test_unknown_role_is_skipped_with_a_deterministic_issue() -> None:
     assert result.value.creators == []
     assert (result.issues[0].path, result.issues[0].message) == (
         "author[0]",
-        "role has no resolvable actor",
+        "left role unresolved because it has no resolvable actor",
     )
 
 
@@ -290,10 +290,10 @@ def test_loss_issues_are_indexed_and_ordered() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("author[0]", "untyped agent string mapped to kind 'unknown'"),
-        ("url[1]", "additional URLs are unsupported"),
-        ("downloadUrl[1]", "additional URLs are unsupported"),
-        ("futureField", "unknown CodeMeta field is not mapped"),
+        ("author[0]", "mapped untyped agent string to an agent with unknown kind"),
+        ("url[1]", "kept only the first URL"),
+        ("downloadUrl[1]", "kept only the first URL"),
+        ("futureField", "omitted unknown CodeMeta field"),
     ]
 
 
@@ -341,10 +341,10 @@ def test_nested_identifiers_select_first_and_report_rest() -> None:
     assert pairs == [
         (
             "author[0].affiliation[0].identifier[1]",
-            "additional identifiers are unsupported",
+            "kept only the first identifier",
         ),
-        ("citation[0].identifier[1]", "additional identifiers are unsupported"),
-        ("license[0].identifier[1]", "additional identifiers are unsupported"),
+        ("citation[0].identifier[1]", "kept only the first identifier"),
+        ("license[0].identifier[1]", "kept only the first identifier"),
     ]
 
 
@@ -502,8 +502,8 @@ def test_related_type_loss_is_recorded_in_provenance() -> None:
     assert [issue.path for issue in record.issues] == [
         f"relations[{index}].resource_type" for index in range(len(relations))
     ]
-    assert "only the URL was emitted" in record.issues[0].message
-    assert "relation was omitted" in record.issues[1].message
+    assert "kept only the URL" in record.issues[0].message
+    assert "omitted relation" in record.issues[1].message
 
 
 def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:
@@ -513,7 +513,7 @@ def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:
     assert "datePublished" not in year_only.value.to_jsonld()
     assert (year_only.issues[0].path, year_only.issues[0].message) == (
         "publication_year",
-        "year-only value has no CodeMeta date representation",
+        "omitted standalone publication year because CodeMeta uses a publication date",
     )
 
     conflict = software_metadata_to_codemeta(
@@ -530,7 +530,10 @@ def test_revision_loss_is_reported_for_codemeta() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("revision", "source revision has no CodeMeta field")
+        (
+            "revision",
+            "omitted source revision because CodeMeta conversion has no revision field",
+        )
     ]
 
 
@@ -548,5 +551,5 @@ def test_unsupported_relation_is_reported_per_element() -> None:
 
     assert (result.issues[0].path, result.issues[0].message) == (
         "relations[0]",
-        "unsupported relation 'unknown_relation'",
+        "omitted unsupported relation 'unknown_relation'",
     )

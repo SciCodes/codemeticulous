@@ -138,7 +138,7 @@ def test_invalid_software_url_reports_datacite_loss() -> None:
 
     assert result.value.url is None
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("url", "URL is not a valid DataCite landing-page URL")
+        ("url", "omitted invalid DataCite landing-page URL")
     ]
 
 
@@ -219,7 +219,10 @@ def test_revision_loss_is_reported_for_datacite() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("revision", "source revision is unsupported by DataCite")
+        (
+            "revision",
+            "omitted source revision because DataCite conversion does not support it",
+        )
     ]
 
 
@@ -283,9 +286,12 @@ def test_additional_doi_download_and_empty_license_report_loss() -> None:
 
     assert result.value.rightsList is None
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("licenses[0]", "empty license is not representable"),
-        ("identifiers[1]", "additional DOI demoted to an alternate identifier"),
-        ("download_url", "download URL is unsupported by DataCite"),
+        ("licenses[0]", "omitted empty license"),
+        ("identifiers[1]", "kept additional DOI as a DataCite alternate identifier"),
+        (
+            "download_url",
+            "omitted download URL because DataCite conversion does not support it",
+        ),
     ]
 
 
@@ -334,11 +340,11 @@ def test_related_resource_schemes_are_case_insensitive_and_types_are_reported() 
     assert result.value.relatedIdentifiers[0].relationType is RelationType.IsIdenticalTo
     assert (result.issues[0].path, result.issues[0].message) == (
         "relations[0].title",
-        "related resource field is unsupported by DataCite",
+        "omitted related resource field because DataCite conversion does not support it",
     )
     assert (result.issues[1].path, result.issues[1].message) == (
         "relations[0].resource_type",
-        "related resource field is unsupported by DataCite",
+        "omitted related resource field because DataCite conversion does not support it",
     )
 
 
@@ -361,10 +367,13 @@ def test_unknown_related_resource_type_reports_indexed_loss() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("relations[0].title", "related resource field is unsupported by DataCite"),
+        (
+            "relations[0].title",
+            "omitted related resource field because DataCite conversion does not support it",
+        ),
         (
             "relations[0].resource_type",
-            "related resource field is unsupported by DataCite",
+            "omitted related resource field because DataCite conversion does not support it",
         ),
     ]
 
@@ -405,11 +414,17 @@ def test_loss_issues_have_exact_paths() -> None:
     )
 
     assert [(issue.path, issue.message) for issue in result.issues] == [
-        ("creators[0].given_names[1]", "additional name values are unsupported"),
-        ("creators[0].kind", "unknown agent kind has no DataCite name type"),
+        ("creators[0].given_names[1]", "kept only the first name value"),
+        (
+            "creators[0].kind",
+            "omitted DataCite name type because the agent kind is unknown",
+        ),
         (
             "contributors[0].roles[0]",
-            "role is not representable as a DataCite contributor type",
+            "mapped unsupported contributor role to DataCite Other",
         ),
-        ("relations[0]", "relation is unsupported by DataCite"),
+        (
+            "relations[0]",
+            "omitted relation because DataCite conversion does not support it",
+        ),
     ]

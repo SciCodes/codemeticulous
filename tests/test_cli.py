@@ -377,7 +377,10 @@ def test_cli_reports_conversion_issues_before_serialization_failure() -> None:
         )
 
     assert result.exit_code != 0
-    assert "download_url: download URL is unsupported by DataCite" in result.stderr
+    assert (
+        "download_url: omitted download URL because DataCite conversion does not support it"
+        in result.stderr
+    )
     assert "DataCite XML requires a DOI identifier" in result.stderr
 
 

@@ -70,9 +70,9 @@ CODEMETA = {
             ],
             None,
             None,
-            "relationship between the licenses is unclear",
+            "unclear terms about the relationship between the licenses",
         ),
-        ("MIT AND Apache-2.0", "AND", None, "source requires AND"),
+        ("MIT AND Apache-2.0", "AND", None, "terms that require AND"),
         (
             "(MIT OR Apache-2.0) AND BSD-3-Clause",
             None,

@@ -1,7 +1,7 @@
 # Supported adapter registry
 
-This registry describes current implementations, not the scope of the skill. The
-skill can support another research-software metadata standard when
+This registry lists the adapters registered for this skill. It can support
+another research-software metadata standard when
 `codemeticulous` provides its transformation, serialization, and validation
 adapter and this registry records how to invoke it.
 
@@ -21,10 +21,13 @@ fast paths.
 ## Invocation pattern
 
 Use the adapter and version from the registry table. Keep the same explicit
-version for conversion, serialization, and validation.
+version for conversion, serialization, and validation. With the CLI, use
+staging paths for the artifact and augmented sidecar, then publish both after
+validation succeeds.
 
 ```console
-codemeticulous convert --from collected-software-metadata --to TARGET --version VERSION --output OUTPUT WORK/provenance.json
+codemeticulous convert --from collected-software-metadata --to TARGET --version VERSION \
+  --output OUTPUT --provenance-output OUTPUT_DIR/provenance.json WORK/provenance.json
 codemeticulous validate --format TARGET --version VERSION OUTPUT
 ```
 
@@ -32,21 +35,22 @@ Python API equivalent:
 
 ```python
 from codemeticulous import (
-    DataCiteVersion,
-    DataCiteXml,
+    CodeMetaJson,
     MetadataFormat,
     convert,
     serialize,
     validate_document,
 )
 
-target = DataCiteXml(DataCiteVersion.V4_6)  # For a request for DataCite XML 4.6.
+target = CodeMetaJson()
 result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
 document = serialize(result.value, target)
 validate_document(document, target)
+provenance = collected.with_transformations(*result.transformations)
 ```
 
-Use `CodeMetaJson()` or `Cff()` for those targets.
+Use `DataCiteXml(DataCiteVersion.V4_6)` for DataCite XML 4.6 or `Cff()` for
+CFF 1.2.0. Give the augmented sidecar a new output path when using the CLI.
 
 ## CodeMeta 3.0
 
@@ -69,8 +73,8 @@ evidence. Email values must be plain addresses rather than Markdown links.
 
 ## DataCite XML 4.5 or 4.6
 
-Use target `datacite.xml`, the user-requested version `4.5` or `4.6`, and an
-output such as `OUTPUT/datacite.xml`. Never select the version implicitly.
+Use target `datacite.xml` with version `4.5` or `4.6` according to the request
+or the registration workflow, and an output such as `OUTPUT/datacite.xml`.
 
 DataCite XML requires an identifier, at least one creator, a publisher, a publication year, and a resource type. The current normalized model supplies the XML identifier from a DOI. If any required value cannot be established, stop and report it as missing rather than manufacturing a placeholder.
 
