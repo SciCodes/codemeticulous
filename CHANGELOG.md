@@ -5,6 +5,10 @@
 - Export and validate DataCite XML 4.7 with bundled offline schemas.
 - Import, export, and validate CodeMeta 4.0 with explicit version selection.
   Existing CLI calls continue to default to CodeMeta 3.0.
+- Align CLI format aliases and usage errors, add `convert --target-version`,
+  and report the installed application version with `codemeticulous --version`.
+- Infer CLI input formats from conventional filenames and select CodeMeta for
+  recursive discovery. Explicit input format flags take precedence.
 
 ## [0.1.0]
 

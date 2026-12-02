@@ -16,8 +16,8 @@ provenance-bearing `CollectedSoftwareMetadata` contract are supported inputs.
 Targets include both CodeMeta versions, CFF 1.2.0, DataCite JSON 4.6, and
 DataCite XML 4.5, 4.6, or 4.7.
 Versioned DataCite XML output is validated offline against the requested XSD.
-Existing CLI conversions from CodeMeta can omit `--version` to retain their
-original output format. Conversions return a `ConversionResult`; its `value` is the target model
+CLI conversions from CodeMeta can omit the target version for formats with a
+default. Conversions return a `ConversionResult` whose `value` is the target model
 and its ordered `issues` describe non-fatal information loss.
 
 ## Choosing an export format
@@ -45,6 +45,129 @@ For development, install with [uv](https://docs.astral.sh/uv/):
 uv sync --group dev
 ```
 
+## Command line
+
+### Input filenames and versions
+
+The CLI recognizes these exact, case-sensitive filenames in any directory.
+
+| Input filename | Format | Commands |
+| --- | --- | --- |
+| `codemeta.json` | CodeMeta JSON-LD | `validate`, `convert` |
+| `CITATION.cff` | Citation File Format | `validate` |
+| `datacite.json` | DataCite JSON | `validate` |
+| `datacite.xml` | DataCite XML | `validate` |
+
+Use `validate --format` or `convert --from` to override the filename or read a
+file with another name. For example, check a renamed CodeMeta record with
+`codemeticulous validate --format codemeta release.json`. A validation command
+applies one format to all its inputs. Run separate commands for files of
+different formats. `--discover ROOT` selects CodeMeta and searches recursively
+for `codemeta.json`. Use `--format codemeta` if you also pass renamed files.
+
+The filename selects only the input format. `convert` always requires
+`--to` to select the output format. Use `--source-version` for the CodeMeta
+input version, `--target-version` (or `--version`) for the output version, and
+`validate --version` for the validation version. CodeMeta input defaults to
+3.0. DataCite XML always requires an explicit version. For CodeMeta conversions
+to formats with a default, omitting the target version keeps the original
+output formatting and selects the default schema version. CodeMeta output
+then defaults to 3.0. Conversions from other input formats require an explicit
+target version.
+
+The names `codemeta` and `codemeta.json` are aliases. The names `datacite`
+and `datacite.json` both select DataCite JSON 4.6. JSON model inputs read
+JSON by default. An explicit format also supports legacy YAML model inputs
+with a `.yaml`, `.yml`, or `.cff` suffix. Community profiles take JSON input.
+Use `codemeticulous --version` to see the installed application version.
+
+### Generate a citation file for review
+
+Run from a checkout with a CodeMeta 3.0 `codemeta.json` that names at least
+one author. Write the generated file to `build/` so you can review it before
+adding it to the repository.
+
+```sh
+mkdir -p build
+codemeticulous validate codemeta.json
+codemeticulous convert --to cff --output build/CITATION.cff codemeta.json
+codemeticulous validate build/CITATION.cff
+```
+
+CFF validation uses the bundled CFF 1.2.0 JSON Schema. Set
+`license_relationship` to `OR` only when the source offers a choice for the
+whole work. CFF lists the alternatives when each has an identifier its schema
+supports. When software has cumulative, unclear, or component-specific
+terms, the converter omits the CFF license fields and reports a warning.
+The canonical record can retain all licenses and the written terms in
+`license_statement`.
+
+### Check CodeMeta submissions in CI
+
+Given a directory of submissions and a repository JSON Schema, discover the
+CodeMeta records, skip vendored copies, and write JSON Lines with a summary.
+
+```sh
+codemeticulous validate --schema repository.schema.json --discover records \
+  --exclude vendor --report jsonl --summary
+```
+
+Add `--check-input-model` to check the selected CodeMeta model alongside the
+profile. For a CodeMeta 4.0 collection, use it with `--version 4.0`. See
+[Community validation profiles][community-validation] for a sample schema and
+the report contract.
+
+[community-validation]: https://github.com/SciCodes/codemeticulous/blob/main/docs/community-validation.md
+
+### Upgrade a CodeMeta release record to 4.0
+
+Keep the original 3.0 record and validate the 4.0 export. File formats are
+written as `encodingFormat` in 4.0 and `fileFormat` in 3.0.
+
+```sh
+mkdir -p build/codemeta-4
+codemeticulous convert --to codemeta --target-version 4.0 \
+  --output build/codemeta-4/codemeta.json codemeta.json
+codemeticulous validate --version 4.0 build/codemeta-4/codemeta.json
+```
+
+Use `--source-version 4.0` when converting from the upgraded file.
+
+### Prepare metadata for a DOI deposit
+
+Start with a CodeMeta 3.0 release record containing the release DOI, at least
+one creator, a publisher, and a publication year. Use the DataCite XML version
+required by the registration workflow. This example uses 4.7.
+
+```sh
+mkdir -p build
+codemeticulous convert --to datacite.xml --target-version 4.7 \
+  --output build/datacite.xml release/codemeta.json
+codemeticulous validate --version 4.7 build/datacite.xml
+```
+
+Versions 4.5, 4.6, and 4.7 are supported. A landing-page URL appears as `url`
+in DataCite JSON and as a URL alternate identifier in XML. DataCite XML
+validation rejects `DOCTYPE` declarations.
+
+### Export from a collected metadata record
+
+When a collection process has produced `provenance.json`, write the export and
+the updated provenance record to separate paths. The provenance output must
+be a new file.
+
+```sh
+mkdir -p build
+codemeticulous convert --from collected-software-metadata \
+  --to codemeta --target-version 3.0 --output build/codemeta.json \
+  --provenance-output build/provenance.json provenance.json
+codemeticulous validate build/codemeta.json
+```
+
+Conversion issues go to stderr. The target document goes to stdout when
+`--output` is omitted or set to `-`. Both commands use exit code `2` for
+invalid options and `1` for processing failures.
+
 ## Run with Docker
 
 Published releases also provide a CLI image for Linux AMD64 and ARM64.
@@ -53,7 +176,7 @@ To validate a repository from its root directory:
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$PWD:/work:ro" ghcr.io/scicodes/codemeticulous:0.1.0 \
-  validate --format codemeta --discover . --summary
+  validate --discover . --summary
 ```
 
 Use paths relative to `/work` for inputs and community schemas. For a
@@ -145,69 +268,6 @@ records to `with_transformations` when assembling the object's collection.
 The CLI requires an explicit `--allow-unprovenanced` opt-out before it accepts
 raw `software-metadata`; the Python API retains direct canonical input for
 trusted library callers.
-
-## Command line
-
-```bash
-mkdir -p output
-codemeticulous convert --from codemeta --to datacite.xml --version 4.7 --output output/datacite.xml input.json
-codemeticulous validate --format datacite.xml --version 4.7 output/datacite.xml
-
-codemeticulous convert --from collected-software-metadata --to codemeta.json --version 3.0 \
-  --output output/codemeta.json --provenance-output output/provenance.json provenance.json
-
-codemeticulous validate --format codemeta.json --version 3.0 output/codemeta.json
-
-codemeticulous convert --from codemeta --to codemeta.json --version 4.0 \
-  --output output/codemeta-4.0.json input.json
-codemeticulous validate --format codemeta.json --version 4.0 output/codemeta-4.0.json
-codemeticulous convert --from codemeta --source-version 4.0 --to cff output/codemeta-4.0.json
-```
-
-CodeMeta input defaults to 3.0. In `convert`, `--source-version` selects the
-input version and `--version` selects the output version. In `validate`,
-`--version` selects the input model, which defaults to 3.0. CodeMeta 4.0
-uses `encodingFormat` for the file formats carried as `fileFormat` in 3.0.
-
-Use `datacite.json` (or `datacite`) for DataCite JSON 4.6, and `datacite.xml`
-for DataCite XML 4.5, 4.6, or 4.7. The format name selects the representation and
-`--version` selects its schema version. A landing-page URL is written as `url`
-in JSON and as a URL alternate identifier in XML.
-DataCite XML validation rejects `DOCTYPE` declarations.
-
-Conversion issues are printed to stderr while the target document is printed
-to stdout. Use `--provenance-output` with collected input to save a new copy
-of the sidecar with those issues appended. The destination must be a new file.
-Invalid input, unsupported directions, validation failures, and
-serialization failures exit nonzero. `validate` is independent of conversion
-and supports format-specific validation for CodeMeta, CFF, and DataCite.
-The CLI and Python validators check CFF documents offline against the bundled
-CFF 1.2.0 JSON Schema.
-
-The canonical record keeps all licenses and can retain the source wording in
-`license_statement`. Set `license_relationship` to `OR` only when the source
-offers a choice for the whole work. CFF then lists the alternatives if all
-have identifiers supported by its schema. With a bare list, cumulative terms,
-or component-specific licensing, the converter omits the CFF license fields
-and warns so the written terms can be reported.
-
-To apply a community JSON Schema to one or more CodeMeta files:
-
-```bash
-codemeticulous validate --format codemeta \
-  --schema repository.schema.json --discover records \
-  --exclude vendor --report jsonl --summary
-```
-
-Add `--check-input-model` to apply the selected CodeMeta input model as well.
-See [Community validation profiles][community-validation] for a sample
-schema, supported formats, and exit codes.
-
-[community-validation]: https://github.com/SciCodes/codemeticulous/blob/main/docs/community-validation.md
-
-`--discover ROOT` recursively finds `codemeta.json` files. Repeat
-`--exclude GLOB` to skip matching directory subtrees. `--summary` reports
-collection totals and ranks validation findings by affected file count.
 
 ## Agent skill
 

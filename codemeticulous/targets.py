@@ -124,8 +124,13 @@ MODEL_TARGETS: dict[MetadataFormat, Target[Any]] = {
     MetadataFormat.CFF: Cff(),
     MetadataFormat.DATACITE_JSON: DataCiteJson(),
 }
-TARGET_FORMATS = {
-    name: fmt
-    for fmt in (*MODEL_TARGETS, MetadataFormat.DATACITE_XML)
-    for name in fmt.names
+TARGETS_BY_VERSION: dict[MetadataFormat, dict[str, Target[Any]]] = {
+    fmt: {target.version.value: target} for fmt, target in MODEL_TARGETS.items()
 }
+TARGETS_BY_VERSION[MetadataFormat.CODEMETA].update(
+    {CodeMetaVersion.V4_0.value: CodeMetaJsonV4()}
+)
+TARGETS_BY_VERSION[MetadataFormat.DATACITE_XML] = {
+    version.value: DataCiteXml(version) for version in DataCiteVersion
+}
+TARGET_FORMATS = {name: fmt for fmt in TARGETS_BY_VERSION for name in fmt.names}

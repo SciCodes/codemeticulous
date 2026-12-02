@@ -52,6 +52,9 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        cli_version = subprocess.check_output([cli, "--version"], cwd=root, text=True)
+        if cli_version.strip() != f"codemeticulous, version {installed}":
+            raise RuntimeError(f"Unexpected CLI version output: {cli_version!r}")
         (root / "codemeta.json").write_text(
             json.dumps(
                 {
@@ -80,8 +83,6 @@ def main() -> None:
             [
                 cli,
                 "validate",
-                "--format",
-                "codemeta",
                 "--schema",
                 "profile.json",
                 "--discover",
@@ -104,18 +105,17 @@ def main() -> None:
             raise RuntimeError(f"Unexpected validation summary: {summary}")
 
         for format_name, output, version_options in (
-            ("codemeta.json", "codemeta-4.0.json", ("--version", "4.0")),
+            ("codemeta.json", "4.0/codemeta.json", ("--version", "4.0")),
             ("cff", "CITATION.cff", ()),
-            ("datacite.xml", "datacite-4.5.xml", ("--version", "4.5")),
-            ("datacite.xml", "datacite-4.6.xml", ("--version", "4.6")),
-            ("datacite.xml", "datacite-4.7.xml", ("--version", "4.7")),
+            ("datacite.xml", "4.5/datacite.xml", ("--version", "4.5")),
+            ("datacite.xml", "4.6/datacite.xml", ("--version", "4.6")),
+            ("datacite.xml", "4.7/datacite.xml", ("--version", "4.7")),
         ):
+            (root / output).parent.mkdir(exist_ok=True)
             subprocess.run(
                 [
                     cli,
                     "convert",
-                    "--from",
-                    "codemeta",
                     "--to",
                     format_name,
                     *version_options,
@@ -127,7 +127,7 @@ def main() -> None:
                 check=True,
             )
             subprocess.run(
-                [cli, "validate", "--format", format_name, *version_options, output],
+                [cli, "validate", *version_options, output],
                 cwd=root,
                 check=True,
             )
@@ -141,14 +141,14 @@ def main() -> None:
                 "4.0",
                 "--to",
                 "codemeta",
-                "codemeta-4.0.json",
+                "4.0/codemeta.json",
             ],
             cwd=root,
             check=True,
             capture_output=True,
             text=True,
         )
-        v4 = json.loads((root / "codemeta-4.0.json").read_text(encoding="utf-8"))
+        v4 = json.loads((root / "4.0/codemeta.json").read_text(encoding="utf-8"))
         v3 = json.loads(converted.stdout)
         if (
             v4.get("@context") != "https://w3id.org/codemeta/4.0"

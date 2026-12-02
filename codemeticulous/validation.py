@@ -37,9 +37,14 @@ def _reject_json_constant(value: str) -> Never:
     raise ValueError(f"{value} is not a valid JSON constant")
 
 
-def load_json(path: Path) -> object:
-    with path.open(encoding="utf-8-sig") as file:
-        return json.load(file, parse_constant=_reject_json_constant)
+def load_json(path: Path, *, allow_yaml: bool = False) -> object:
+    document = path.read_text(encoding="utf-8-sig")
+    try:
+        return json.loads(document, parse_constant=_reject_json_constant)
+    except json.JSONDecodeError:
+        if not allow_yaml:
+            raise
+    return yaml.safe_load(document)
 
 
 def _check_references(

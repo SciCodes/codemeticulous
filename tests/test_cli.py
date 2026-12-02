@@ -42,21 +42,106 @@ def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
     assert "author[0]:" not in result.stdout
 
 
-def test_cli_codemeta_aliases_keep_their_version_behavior(tmp_path: Path) -> None:
+def test_cli_codemeta_aliases_share_the_same_default(tmp_path: Path) -> None:
     source = tmp_path / "input.json"
     source.write_text('{"name":"Tool","@type":"SoftwareSourceCode"}', encoding="utf-8")
     runner = CliRunner()
+    default = runner.invoke(
+        cli, ["convert", "-f", "codemeta", "-t", "codemeta", str(source)]
+    )
+    assert default.exit_code == 0, default.output
+    assert json.loads(default.stdout)["@context"] == "https://w3id.org/codemeta/3.0"
     for source_name, target_name in (
         ("codemeta", "codemeta.json"),
         ("codemeta.json", "codemeta"),
+        ("codemeta.json", "codemeta.json"),
     ):
         args = ["convert", "--from", source_name, "--to", target_name, str(source)]
         unversioned = runner.invoke(cli, args)
-        assert unversioned.exit_code == 2
-        assert "--version is required" in unversioned.output
+        assert unversioned.exit_code == 0, unversioned.output
+        assert unversioned.stdout == default.stdout
         versioned = runner.invoke(cli, [*args, "--version", "3.0"])
         assert versioned.exit_code == 0, versioned.output
         assert json.loads(versioned.stdout)["name"] == "Tool"
+
+
+def test_cli_converts_and_validates_conventional_citation_paths(tmp_path: Path) -> None:
+    source = tmp_path / "codemeta.json"
+    output = tmp_path / "CITATION.cff"
+    source.write_text(
+        '{"name":"Tool","author":{"@type":"Person","name":"Ada"}}',
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    missing_target = runner.invoke(
+        cli, ["convert", "--output", str(output), str(source)]
+    )
+    assert missing_target.exit_code == 2
+    assert "--to" in missing_target.stderr
+    assert not output.exists()
+
+    converted = runner.invoke(
+        cli, ["convert", "--to", "cff", "--output", str(output), str(source)]
+    )
+    assert converted.exit_code == 0, converted.output
+    assert yaml.safe_load(output.read_text(encoding="utf-8"))["title"] == "Tool"
+    validated = runner.invoke(cli, ["validate", str(output)])
+    assert validated.exit_code == 0, validated.output
+
+
+@pytest.mark.parametrize(
+    "args, override",
+    [(["validate"], "--format"), (["convert", "--to", "codemeta"], "--from")],
+)
+@pytest.mark.parametrize("filename", ["metadata", "CODEMETA.JSON", "datacite.xml"])
+def test_cli_explicit_format_overrides_the_input_filename(
+    tmp_path: Path, args: list[str], override: str, filename: str
+) -> None:
+    source = tmp_path / filename
+    source.write_text('{"name":"Tool"}', encoding="utf-8")
+    runner = CliRunner()
+    inferred = runner.invoke(cli, [*args, str(source)])
+    assert inferred.exit_code == 2, inferred.output
+    if filename != "datacite.xml":
+        assert f"Specify {override}" in inferred.stderr
+    elif override == "--from":
+        assert "datacite.xml is supported for validation only" in inferred.stderr
+    else:
+        assert "--version is required for datacite.xml" in inferred.stderr
+
+    selected = runner.invoke(cli, [*args, override, "codemeta", str(source)])
+    assert selected.exit_code == 0, selected.output
+
+
+def test_cli_explicit_format_still_accepts_legacy_yaml(tmp_path: Path) -> None:
+    source = tmp_path / "metadata.yaml"
+    source.write_text("name: Tool\n", encoding="utf-8")
+    runner = CliRunner()
+    validated = runner.invoke(cli, ["validate", "--format", "codemeta", str(source)])
+    assert validated.exit_code == 0, validated.output
+    converted = runner.invoke(
+        cli, ["convert", "--from", "codemeta", "--to", "codemeta", str(source)]
+    )
+    assert converted.exit_code == 0, converted.output
+    assert json.loads(converted.stdout)["name"] == "Tool"
+
+
+def test_cli_infers_one_format_per_validation_invocation(tmp_path: Path) -> None:
+    source = tmp_path / "codemeta.json"
+    source.write_text('{"name":"Tool"}', encoding="utf-8")
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    other = other_dir / "codemeta.json"
+    other.write_text('{"name":"Other tool"}', encoding="utf-8")
+    runner = CliRunner()
+    args = ["validate", str(source), str(other)]
+    same_format = runner.invoke(cli, args)
+    assert same_format.exit_code == 0, same_format.output
+
+    mixed_formats = runner.invoke(cli, [*args, str(tmp_path / "CITATION.cff")])
+    assert mixed_formats.exit_code == 2, mixed_formats.output
+    assert "different inferred formats" in mixed_formats.stderr
+    assert mixed_formats.stdout == ""
 
 
 def test_cli_selects_codemeta_source_and_target_versions_independently(
@@ -80,7 +165,7 @@ def test_cli_selects_codemeta_source_and_target_versions_independently(
         encoding="utf-8",
     )
     runner = CliRunner()
-    args = ["convert", "--from", "codemeta", "--to", "codemeta", str(source)]
+    args = ["convert", "--to", "codemeta", str(source)]
     default_source = runner.invoke(cli, args)
     assert default_source.exit_code == 1, default_source.output
     assert "https://w3id.org/codemeta/3.0" in default_source.stderr
@@ -98,12 +183,66 @@ def test_cli_selects_codemeta_source_and_target_versions_independently(
     assert identified_work["identifier"]["value"] == "10.1234/bare"
 
     source.write_text(converted.stdout, encoding="utf-8")
-    upgraded = runner.invoke(cli, [*args, "--version", "4.0"])
+    upgraded = runner.invoke(cli, [*args, "--target-version", "4.0"])
     assert upgraded.exit_code == 0, upgraded.output
     v4 = json.loads(upgraded.stdout)
     assert v4["@context"] == "https://w3id.org/codemeta/4.0"
     assert v4["encodingFormat"] == v3["fileFormat"]
     assert "fileFormat" not in v4
+
+
+@pytest.mark.parametrize("command", ["convert", "validate"])
+@pytest.mark.parametrize(
+    "format_name, version_args, expected",
+    [
+        ("codemeta.json", ["--version", "5.0"], "3.0, 4.0"),
+        ("datacite.json", ["--version", "4.7"], "4.6"),
+        ("datacite.xml", [], "4.5, 4.6, 4.7"),
+    ],
+)
+def test_cli_reports_version_usage_errors(
+    tmp_path: Path,
+    command: str,
+    format_name: str,
+    version_args: list[str],
+    expected: str,
+) -> None:
+    source = tmp_path / "input.json"
+    source.write_text("{}", encoding="utf-8")
+    options = ["--from", "codemeta", "--to"] if command == "convert" else ["--format"]
+    result = CliRunner().invoke(
+        cli, [command, *options, format_name, *version_args, str(source)]
+    )
+
+    assert result.exit_code == 2, result.output
+    assert result.stdout == ""
+    assert f"Supported: {expected}." in result.stderr
+    if not version_args:
+        option = "--target-version" if command == "convert" else "--version"
+        assert f"{option} is required for {format_name}" in result.stderr
+
+
+def test_cli_explicit_stdout_matches_the_convert_default(tmp_path: Path) -> None:
+    source = tmp_path / "input.json"
+    source.write_text('{"name":"Tool"}', encoding="utf-8")
+    runner = CliRunner()
+    args = ["convert", "-f", "codemeta", "-t", "codemeta.json", str(source)]
+    default = runner.invoke(cli, args)
+    explicit = runner.invoke(cli, [*args, "--output", "-"])
+    assert default.exit_code == explicit.exit_code == 0
+    assert explicit.stdout == default.stdout
+
+
+def test_cli_requires_schema_for_an_additional_input_model_check(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "input.json"
+    source.write_text('{"name":"Tool"}', encoding="utf-8")
+    result = CliRunner().invoke(
+        cli, ["validate", "-f", "codemeta", "--check-input-model", str(source)]
+    )
+    assert result.exit_code == 2, result.output
+    assert "--check-input-model requires --schema." in result.stderr
 
 
 def test_cli_requires_explicit_opt_out_for_unprovenanced_input() -> None:
@@ -126,7 +265,7 @@ def test_cli_requires_explicit_opt_out_for_unprovenanced_input() -> None:
             ],
         )
 
-    assert result.exit_code != 0
+    assert result.exit_code == 2
     assert "requires --allow-unprovenanced" in result.stderr
 
 
@@ -491,8 +630,6 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
             cli,
             [
                 "validate",
-                "-f",
-                "datacite.xml",
                 "--version",
                 version,
                 "--report",
@@ -610,6 +747,8 @@ def test_cli_round_trips_versioned_datacite_json(
         cli, ["validate", "--format", format_name, "--version", "4.6", str(output)]
     )
     assert validated.exit_code == 0, validated.output
+    inferred = runner.invoke(cli, ["validate", str(output)])
+    assert inferred.exit_code == 0, inferred.output
 
 
 @pytest.mark.parametrize("content", ["", "<resource"])

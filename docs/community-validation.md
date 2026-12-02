@@ -7,8 +7,7 @@ fields, constrain author representations, and define controlled vocabularies.
 ## Command line
 
 ```bash
-codemeticulous validate --format codemeta \
-  --schema repository.schema.json --discover records \
+codemeticulous validate --schema repository.schema.json --discover records \
   --exclude vendor --report jsonl --summary
 ```
 
@@ -16,7 +15,8 @@ codemeticulous validate --format codemeta \
   The profile sees submitted values and field names before any model defaults,
   coercion, or migration. This option is available for CodeMeta.
 - `--check-input-model` also runs the selected CodeMeta input model on the
-  submitted data. It defaults to 3.0. Select 4.0 with `--version 4.0`.
+  submitted data. This option requires `--schema`. The model defaults to 3.0.
+  Select 4.0 with `--version 4.0`.
   A profile can target a version on its own. Without `--schema`, CodeMeta
   validation uses the selected input model.
 - A single invocation accepts multiple input paths. It prepares the profile
@@ -26,10 +26,12 @@ codemeticulous validate --format codemeta \
 
 Use `--discover ROOT` to find files named exactly `codemeta.json` under a
 directory, including at its root. The option is available for CodeMeta and can
-be repeated. Explicit paths run first in argument order, followed by discovery
-roots in option order. Each root is visited depth-first with sibling
-directories sorted by name. Discovery skips paths already supplied explicitly
-or found under an earlier root.
+be repeated. The CLI selects CodeMeta when you omit `--format`. Use
+`--format codemeta` if you also pass files with other names.
+Explicit paths run first in argument order, followed by discovery roots in
+option order. Each root is visited depth-first with sibling directories
+sorted by name. Discovery skips paths already supplied explicitly or found
+under an earlier root.
 
 Use repeatable `--exclude GLOB` options to skip directory subtrees. A pattern
 without a slash matches directory names at any depth. A pattern with a slash
