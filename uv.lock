@@ -376,9 +376,11 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+codegen = [
+    { name = "datamodel-code-generator" },
+]
 dev = [
     { name = "black" },
-    { name = "datamodel-code-generator" },
     { name = "lxml-stubs" },
     { name = "mypy" },
     { name = "pytest" },
@@ -401,9 +403,9 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+codegen = [{ name = "datamodel-code-generator", specifier = ">=0.106.0" }]
 dev = [
     { name = "black", specifier = ">=24.8.0" },
-    { name = "datamodel-code-generator", specifier = ">=0.106.0" },
     { name = "lxml-stubs", specifier = ">=0.5.1" },
     { name = "mypy", specifier = ">=2.4.1,<3" },
     { name = "pytest", specifier = ">=8.3.3" },
