@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import AnyUrl, BaseModel, TypeAdapter, ValidationError
 from pydantic_codemeta import (
     CreativeWork,
     Organization,
@@ -310,34 +310,119 @@ def _related(
     )
 
 
-def _licenses(value: Any, issues: list[ConversionIssue]) -> list[License]:
-    result = []
-    for index, item in enumerate(_items(value)):
+_LICENSE_URL = TypeAdapter(AnyUrl)
+_LICENSE_DOCUMENT_FIELDS = {
+    "@context",
+    "@type",
+    "@id",
+    "identifier",
+    "name",
+    "url",
+    "description",
+}
+
+
+def _unmapped_license_fields(item: CreativeWork) -> list[str]:
+    fields = item.model_dump(by_alias=True, exclude_unset=True, exclude_none=True)
+    return sorted(fields.keys() - _LICENSE_DOCUMENT_FIELDS)
+
+
+def _standalone_license_statement(item: object) -> str | None:
+    if isinstance(item, str):
+        return item
+    if not isinstance(item, CreativeWork):
+        return None
+    if item.url or item.id or item.description or _unmapped_license_fields(item):
+        return None
+
+    identifiers = _items(item.identifier)
+    if not identifiers:
+        return item.name
+    if len(identifiers) != 1 or item.name:
+        return None
+
+    identifier = identifiers[0]
+    if isinstance(identifier, str):
+        return identifier
+    if isinstance(identifier, PropertyValue):
+        scheme = (identifier.property_id or "").lower()
+        if scheme in {"", "spdx"} and isinstance(identifier.value, str):
+            return identifier.value
+    return None
+
+
+def _license_from_text(value: str, path: str, issues: list[ConversionIssue]) -> License:
+    expression = parse_license_expression(value)
+    if expression is not None:
+        _, identifiers = expression
+        if len(identifiers) == 1:
+            return License(identifier=identifiers[0])
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*:\S+", value):
+        try:
+            _LICENSE_URL.validate_python(value)
+        except ValidationError:
+            issues.append(_issue(path, "invalid license URL retained as text"))
+        else:
+            return License(url=value)
+    return License(name=value)
+
+
+def _licenses(
+    value: CreativeWork | str | list[CreativeWork | str] | None,
+    issues: list[ConversionIssue],
+) -> tuple[list[License], Literal["OR", "AND"] | None, str | None]:
+    items = _items(value)
+    # Only a standalone expression can describe the relationship for the full list.
+    if len(items) == 1:
+        statement = _standalone_license_statement(items[0])
+        expression = parse_license_expression(statement)
+        if expression is not None:
+            relationship, identifiers = expression
+            if len(identifiers) > 1:
+                return (
+                    [License(identifier=identifier) for identifier in identifiers],
+                    relationship,
+                    statement,
+                )
+
+    licenses = []
+    for index, item in enumerate(items):
+        path = f"license[{index}]"
         if isinstance(item, str):
-            if re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*:\S+", item):
-                result.append(License(url=item))
-            else:
-                expression = parse_license_expression(item)
-                if expression and len(expression[1]) == 1:
-                    result.append(License(identifier=expression[1][0]))
-                else:
-                    result.append(License(name=item))
+            licenses.append(_license_from_text(item, path, issues))
         elif isinstance(item, CreativeWork):
             identifier = _source_identifier(
-                item.identifier, f"license[{index}].identifier", issues
+                item.identifier, f"{path}.identifier", issues
             )
-            result.append(
+            url = _source_url(item.url, f"{path}.url", issues)
+            if url and item.id and url != item.id:
+                issues.append(
+                    _issue(
+                        f"{path}.@id", "license URL takes precedence over node identity"
+                    )
+                )
+            if identifier is not None and identifier.scheme:
+                issues.append(
+                    _issue(
+                        f"{path}.identifier",
+                        "license identifier scheme is not represented",
+                    )
+                )
+            for field in _unmapped_license_fields(item):
+                issues.append(
+                    _issue(f"{path}.{field}", "license document field is not mapped")
+                )
+            licenses.append(
                 License(
-                    identifier=identifier.value if identifier else None,
+                    identifier=identifier.value if identifier is not None else None,
                     name=item.name,
-                    url=_source_url(item.url, f"license[{index}].url", issues)
-                    or item.id,
+                    url=url or item.id,
                     description=item.description,
                 )
             )
         else:
-            issues.append(_issue(f"license[{index}]", "license is not representable"))
-    return result
+            issues.append(_issue(path, "license is not representable"))
+    return licenses, None, None
 
 
 def codemeta_to_software_metadata(
@@ -380,22 +465,7 @@ def codemeta_to_software_metadata(
                 for i in range(1, len(publisher_values))
             )
 
-    licenses = _licenses(data.license, issues)
-    relationship = None
-    statement = None
-    if len(licenses) == 1:
-        item = licenses[0]
-        # Split a standalone expression. Keep annotated license documents intact.
-        candidate = item.identifier or item.name
-        expression = parse_license_expression(candidate)
-        if (
-            expression
-            and len(expression[1]) > 1
-            and not (item.url or item.description or (item.name and item.identifier))
-        ):
-            relationship, identifiers = expression
-            licenses = [License(identifier=identifier) for identifier in identifiers]
-            statement = candidate
+    licenses, relationship, statement = _licenses(data.license, issues)
 
     metadata = SoftwareMetadata(
         title=data.name,
@@ -573,6 +643,10 @@ def software_metadata_to_codemeta(
                     "year-only value has no CodeMeta date representation",
                 )
             )
+    for index in range(1, len(data.sizes)):
+        issues.append(
+            _issue(f"sizes[{index}]", "CodeMeta fileSize holds only one value")
+        )
     if data.repository:
         issues.append(_issue("repository", "generic repository has no CodeMeta field"))
     if data.revision:

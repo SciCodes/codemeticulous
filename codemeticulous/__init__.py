@@ -1,4 +1,9 @@
-from .conversion import ConversionError, ConversionIssue, ConversionResult
+from .conversion import (
+    ConversionError,
+    ConversionIssue,
+    ConversionResult,
+    Transformation,
+)
 from .provenance import (
     AcquisitionMethod,
     CollectedSoftwareMetadata,
@@ -66,6 +71,7 @@ __all__ = [
     "SoftwareMetadataVersion",
     "MetadataFormat",
     "Target",
+    "Transformation",
     "collection_json_schema",
     "serialize",
     "validate_document",

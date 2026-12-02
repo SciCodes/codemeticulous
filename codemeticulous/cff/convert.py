@@ -149,17 +149,23 @@ def _identifier(identifier: Identifier, path: str) -> CffIdentifier:
 
 
 def _spdx_id(item: License) -> str | None:
-    candidates = (item.identifier,) if item.identifier else (item.name, item.url)
-    for candidate in candidates:
-        if not candidate:
-            continue
-        for prefix in ("https://spdx.org/licenses/", "http://spdx.org/licenses/"):
-            if candidate.startswith(prefix):
-                candidate = candidate.removeprefix(prefix).removesuffix(".html")
-                break
-        if candidate in _SPDX:
-            return candidate
-    return None
+    label = _spdx_value(item.identifier or item.name)
+    if item.url is None:
+        return label
+    linked = _spdx_value(item.url)
+    if (item.identifier or label) and label != linked:
+        return None
+    return linked
+
+
+def _spdx_value(candidate: str | None) -> str | None:
+    if not candidate:
+        return None
+    for prefix in ("https://spdx.org/licenses/", "http://spdx.org/licenses/"):
+        if candidate.startswith(prefix):
+            candidate = candidate.removeprefix(prefix).removesuffix(".html")
+            break
+    return candidate if candidate in _SPDX else None
 
 
 def _licenses(
@@ -175,7 +181,34 @@ def _licenses(
         return None, None
 
     licenses = metadata.licenses
+    for index, item in enumerate(licenses):
+        known_ids = {
+            identifier
+            for value in (item.identifier, item.name, item.url)
+            if (identifier := _spdx_value(value)) is not None
+        }
+        if len(known_ids) > 1:
+            return omit("conflicting SPDX identifiers", f"licenses[{index}]")
     identifiers = [_spdx_id(item) for item in licenses]
+    if len(licenses) == 1:
+        item = licenses[0]
+        if (
+            item.url
+            and _spdx_value(item.identifier or item.name)
+            and identifiers[0] is None
+        ):
+            if metadata.license_statement:
+                return omit(
+                    "the URL does not establish the stated SPDX identifier",
+                    "licenses[0]",
+                )
+            issues.append(
+                _issue(
+                    "licenses[0]",
+                    "CFF retains the license URL because it does not establish the stated SPDX identifier.",
+                )
+            )
+            return None, item.url
     alternatives = list(
         dict.fromkeys(
             identifier for identifier in identifiers if identifier is not None
@@ -332,6 +365,10 @@ def _convert(value: SoftwareMetadata) -> ConversionResult[CitationFileFormat]:
     if value.url and value.download_url:
         issues.append(
             _issue("download_url", "url takes precedence over download_url in CFF")
+        )
+    elif value.download_url:
+        issues.append(
+            _issue("download_url", "CFF url does not identify the link as a download")
         )
 
     references: list[Reference] = []

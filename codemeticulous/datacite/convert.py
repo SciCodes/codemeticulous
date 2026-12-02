@@ -407,6 +407,13 @@ def _software_metadata_to_datacite(
         )
     if value.download_url:
         issues.append(_issue("download_url", "download URL is unsupported by DataCite"))
+    if value.programming_languages:
+        issues.append(
+            _issue(
+                "programming_languages",
+                "DataCite formats do not distinguish programming languages",
+            )
+        )
 
     creators = [
         _creator(agent, f"creators[{index}]", issues)

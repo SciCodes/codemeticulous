@@ -111,6 +111,7 @@ collected = validate_collection(provider_output)
 
 target = DataCiteXml(DataCiteVersion.V4_6)
 result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
+provenance = collected.with_transformations(*result.transformations)
 ```
 
 The collection contract requires supporting evidence for every populated
@@ -119,8 +120,13 @@ conflicting, and missing classifications separately from target serialization.
 Keep all agreeing sources in `evidence`. Only a resolved disagreement requires
 `selected_evidence` and an `authority_rule`.
 Passing the complete contract as `collected-software-metadata` validates that
-boundary again immediately before conversion. Save the collection as
+boundary again immediately before conversion. Save the augmented collection as
 `provenance.json` and give the generated artifact a separate output path.
+Each transformation records the source format, target format and version, and
+reported issues. The collection keeps the canonical values and their evidence
+even when an export cannot express them. For a lossy direct CodeMeta import,
+`result.transformations` also retains the submitted CodeMeta values. Pass those
+records to `with_transformations` when assembling the object's collection.
 The CLI requires an explicit `--allow-unprovenanced` opt-out before it accepts
 raw `software-metadata`; the Python API retains direct canonical input for
 trusted library callers.
@@ -129,6 +135,9 @@ trusted library callers.
 
 ```bash
 codemeticulous convert --from codemeta --to datacite.xml --version 4.6 --output output/datacite.xml input.json
+
+codemeticulous convert --from collected-software-metadata --to cff --version 1.2.0 \
+  --output output/CITATION.cff --provenance-output output/provenance.json provenance.json
 
 codemeticulous validate --format datacite.xml --version 4.6 output/datacite.xml
 ```
@@ -140,7 +149,9 @@ in JSON and as a URL alternate identifier in XML.
 DataCite XML validation rejects `DOCTYPE` declarations.
 
 Conversion issues are printed to stderr while the target document is printed
-to stdout. Invalid input, unsupported directions, validation failures, and
+to stdout. Use `--provenance-output` with collected input to save a new copy
+of the sidecar with those issues appended. The destination must be a new file.
+Invalid input, unsupported directions, validation failures, and
 serialization failures exit nonzero. `validate` is independent of conversion
 and supports format-specific validation for CodeMeta, CFF, and DataCite.
 The CLI and Python validators check CFF documents offline against the bundled

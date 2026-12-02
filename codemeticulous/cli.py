@@ -21,6 +21,7 @@ from codemeticulous.conversion import ConversionError
 from codemeticulous.convert import convert as convert_metadata
 from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
 from codemeticulous.formats import SOURCE_FORMATS, DataCiteVersion, MetadataFormat
+from codemeticulous.provenance import validate_collection
 from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
     Finding,
@@ -78,6 +79,11 @@ def cli() -> None:
 @click.option(
     "-o", "--output", "output_path", type=click.Path(dir_okay=False, readable=False)
 )
+@click.option(
+    "--provenance-output",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write a new copy of the collected provenance with conversion issues appended.",
+)
 @click.option("-v", "--verbose", is_flag=True, default=False)
 @click.option(
     "--allow-unprovenanced",
@@ -92,6 +98,7 @@ def convert_command(
     version: str | None,
     input_file: str,
     output_path: str | None,
+    provenance_output: Path | None,
     verbose: bool,
     allow_unprovenanced: bool,
 ) -> None:
@@ -99,6 +106,13 @@ def convert_command(
 
     source = SOURCE_FORMATS[source_format]
     target_kind = TARGET_FORMATS[target_format]
+    if (
+        provenance_output is not None
+        and source is not MetadataFormat.COLLECTED_SOFTWARE_METADATA
+    ):
+        raise click.UsageError(
+            "--provenance-output requires collected-software-metadata input."
+        )
     # Only the original short option spellings enable unversioned output.
     legacy = (
         version is None
@@ -110,6 +124,14 @@ def convert_command(
         raise click.UsageError("--version is required for this conversion.")
 
     try:
+        if (
+            provenance_output is not None
+            and output_path not in (None, "-")
+            and Path(output_path).resolve() == provenance_output.resolve()
+        ):
+            raise click.UsageError(
+                "--output and --provenance-output must be different files."
+            )
         target = _parse_target(target_kind, version)
         if source is MetadataFormat.SOFTWARE_METADATA and not allow_unprovenanced:
             raise ConversionError(
@@ -119,18 +141,35 @@ def convert_command(
         input_data = load_file_autodetect(input_file)
         if not isinstance(input_data, Mapping):
             raise ConversionError("Source metadata must be an object")
-        result = convert_metadata(source, target, input_data)
+        collection = None
+        if provenance_output is not None:
+            collection = validate_collection(input_data)
+            result = convert_metadata(
+                MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collection
+            )
+        else:
+            result = convert_metadata(source, target, input_data)
         for issue in result.issues:
             click.echo(f"{issue.path}: {issue.message}", err=True)
         output_data = (
             _dump_legacy(result.value) if legacy else serialize(result.value, target)
         )
+        sidecar_stat = None
+        if provenance_output is not None and collection is not None:
+            updated = collection.with_transformations(*result.transformations)
+            sidecar_data = updated.model_dump_json(indent=2)
+            with provenance_output.open("x", encoding="utf-8") as sidecar:
+                sidecar_stat = os.fstat(sidecar.fileno())
+                sidecar.write(sidecar_data)
+                sidecar.write("\n")
         if output_path is None:
             click.echo(output_data)
         elif (
             source is MetadataFormat.COLLECTED_SOFTWARE_METADATA and output_path != "-"
         ):
-            _write_collected_output(Path(input_file), Path(output_path), output_data)
+            _write_collected_output(
+                Path(input_file), Path(output_path), output_data, sidecar_stat
+            )
         else:
             with click.open_file(output_path, "w") as output_file:
                 output_file.write(output_data)
@@ -140,7 +179,12 @@ def convert_command(
         raise click.ClickException(f"Error during conversion: {exc}") from exc
 
 
-def _write_collected_output(provenance: Path, destination: Path, document: str) -> None:
+def _write_collected_output(
+    provenance: Path,
+    destination: Path,
+    document: str,
+    sidecar_stat: os.stat_result | None = None,
+) -> None:
     # Open without truncation so the identity check and write use the same handle.
     with destination.open("a", encoding="utf-8") as output:
         opened = os.fstat(output.fileno())
@@ -149,6 +193,8 @@ def _write_collected_output(provenance: Path, destination: Path, document: str) 
                 f"--output refers to the provenance input {provenance}. "
                 "Choose a different output file."
             )
+        if sidecar_stat is not None and os.path.samestat(opened, sidecar_stat):
+            raise ConversionError("--output refers to the new provenance file.")
         if stat.S_ISREG(opened.st_mode):
             output.truncate(0)
         output.write(document)

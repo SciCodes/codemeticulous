@@ -49,11 +49,15 @@ result = convert(
     CodeMetaJson(),
     collected,
 )
+provenance = collected.with_transformations(*result.transformations)
 ```
 
-Do not add provenance fields to a target artifact. Preserve the validated
-collection as `provenance.json` when writing a sidecar, or retain it as an
-execution result. Agent workflows must pass the complete collection to
+Save the augmented collection as `provenance.json` alongside the target
+artifact, or retain it as an execution result. With the CLI, use
+`--provenance-output` to write the augmented collection to a new path.
+Transformation records explain target omissions and coercions while the
+collection retains their canonical values and source evidence.
+Agent workflows must pass the complete collection to
 conversion so contract validation cannot be bypassed.
 Direct `software-metadata` input remains available for trusted non-agent
 library callers.

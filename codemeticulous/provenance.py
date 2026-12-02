@@ -8,6 +8,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from codemeticulous.conversion import Transformation
 from codemeticulous.models import SoftwareMetadata
 
 CollectionStatus = Literal[
@@ -134,6 +135,15 @@ class CollectedSoftwareMetadata(_CollectionModel):
     sources: tuple[SourceReference, ...] = Field(min_length=1)
     fields: tuple[FieldCollection, ...] = Field(min_length=1)
     requested_identifier: str | None = None
+    transformations: tuple[Transformation, ...] = ()
+
+    def with_transformations(self, *records: Transformation) -> Self:
+        """Append new conversion records while retaining the collection and evidence."""
+        combined = list(self.transformations)
+        for record in records:
+            if record not in combined:
+                combined.append(record)
+        return self.model_copy(update={"transformations": tuple(combined)})
 
     @model_validator(mode="after")
     def validate_provenance(self) -> Self:

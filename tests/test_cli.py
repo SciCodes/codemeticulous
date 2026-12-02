@@ -8,7 +8,7 @@ import yaml
 from click.testing import CliRunner
 
 import codemeticulous.skills as skills
-from codemeticulous import Cff, validate_document, validate_file
+from codemeticulous import Cff, validate_collection, validate_document, validate_file
 from codemeticulous.cli import cli
 from codemeticulous.datacite.xml import DATACITE_NAMESPACE, XSI_NAMESPACE
 
@@ -191,6 +191,71 @@ def test_cli_refuses_to_overwrite_provenance(provenance_file: Path, alias: str) 
     assert result.exit_code != 0
     assert "--output refers to the provenance input" in result.stderr
     assert provenance_file.read_bytes() == original
+
+
+def test_cli_writes_conversion_losses_to_new_provenance(provenance_file: Path) -> None:
+    data = json.loads(provenance_file.read_text(encoding="utf-8-sig"))
+    data["metadata"]["sizes"] = ["1 MB", "2 MB"]
+    data["fields"].append(
+        {
+            "path": "sizes",
+            "status": "retrieved",
+            "evidence": [
+                {
+                    "source_id": "page",
+                    "value": ["1 MB", "2 MB"],
+                    "acquisition": "retrieved",
+                }
+            ],
+        }
+    )
+    data["fields"].append(
+        {
+            "path": "description",
+            "status": "ambiguous",
+            "evidence": [
+                {"source_id": "page", "value": None, "acquisition": "retrieved"}
+            ],
+        }
+    )
+    provenance_file.write_text(json.dumps(data), encoding="utf-8")
+    original = provenance_file.read_bytes()
+    updated = provenance_file.with_name("updated-provenance.json")
+    args = [
+        "convert",
+        "-f",
+        "collected-software-metadata",
+        "-t",
+        "codemeta.json",
+        "--version",
+        "3.0",
+        "--provenance-output",
+        str(updated),
+        str(provenance_file),
+    ]
+    runner = CliRunner()
+
+    result = runner.invoke(cli, args)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["fileSize"] == "1 MB"
+    assert "sizes[1]" in result.stderr
+    assert provenance_file.read_bytes() == original
+    saved = validate_collection(json.loads(updated.read_text(encoding="utf-8")))
+    assert saved.metadata.sizes == ["1 MB", "2 MB"]
+    assert saved.fields[-2].evidence[0].value == ["1 MB", "2 MB"]
+    assert saved.fields[-1].evidence[0].value is None
+    (record,) = saved.transformations
+    assert (record.source_format, record.target_format, record.target_version) == (
+        "software-metadata",
+        "codemeta.json",
+        "3.0",
+    )
+    assert [issue.path for issue in record.issues] == ["sizes[1]"]
+    assert saved.with_transformations(record) == saved
+    saved_bytes = updated.read_bytes()
+    assert runner.invoke(cli, args).exit_code != 0
+    assert updated.read_bytes() == saved_bytes
 
 
 def test_cli_validate_is_independent_of_conversion_targets() -> None:

@@ -113,6 +113,48 @@ def test_cff_preserves_only_explicit_license_alternatives(
         assert messages == []
 
 
+@pytest.mark.parametrize(
+    ("source_license", "expected_relationship"),
+    [
+        ({"identifier": "MIT OR Apache-2.0"}, "OR"),
+        ({"identifier": ["MIT OR Apache-2.0", "BSD-3-Clause"]}, None),
+        ({"identifier": "MIT OR Apache-2.0", "description": "Examples only."}, None),
+        ({"identifier": "MIT OR Apache-2.0", "version": "1.0"}, None),
+        (
+            {
+                "identifier": {
+                    "@type": "PropertyValue",
+                    "propertyID": "local-catalog",
+                    "value": "MIT OR Apache-2.0",
+                }
+            },
+            None,
+        ),
+    ],
+)
+def test_only_standalone_license_document_declares_alternatives(
+    source_license, expected_relationship
+) -> None:
+    source = {**CODEMETA, "license": {"@type": "CreativeWork", **source_license}}
+    canonical = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), source).value
+    assert canonical.license_relationship == expected_relationship
+    if expected_relationship == "OR":
+        assert canonical.license_statement == "MIT OR Apache-2.0"
+        assert [item.identifier for item in canonical.licenses] == ["MIT", "Apache-2.0"]
+    else:
+        assert canonical.license_statement is None
+        assert [item.identifier for item in canonical.licenses] == ["MIT OR Apache-2.0"]
+
+    result = convert(MetadataFormat.CODEMETA, Cff(), source)
+    if expected_relationship == "OR":
+        assert yaml.safe_load(serialize(result.value, Cff()))["license"] == [
+            "MIT",
+            "Apache-2.0",
+        ]
+    else:
+        assert result.value.license is None
+
+
 @pytest.mark.parametrize("relationship", [None, "OR"])
 def test_collected_license_terms_require_an_explicit_choice(relationship) -> None:
     metadata = {
@@ -240,6 +282,76 @@ def test_bare_spdx_license_survives_codemeta_conversion() -> None:
 
     result = convert(MetadataFormat.CODEMETA, DataCiteJson(), source)
     assert result.value.rightsList[0].rightsIdentifier == "MIT"
+
+
+def test_transformation_records_preserve_inbound_and_outbound_inputs() -> None:
+    source = {
+        **CODEMETA,
+        "futureField": {"raw": ["unmapped", None]},
+        "downloadUrl": "https://example.org/archive",
+    }
+    result = convert("codemeta", "cff", source)
+    inbound, outbound = result.transformations
+    assert inbound.source_format == "codemeta.json"
+    assert inbound.target_format == "software-metadata"
+    assert inbound.source_data == source
+    assert any(issue.path == "futureField" for issue in inbound.issues)
+    assert outbound.target_format == "cff"
+    assert outbound.target_version == "1.2.0"
+    assert outbound.source_data["download_url"] == source["downloadUrl"]
+    assert any(issue.path == "download_url" for issue in outbound.issues)
+    assert result.issues == inbound.issues + outbound.issues
+
+
+def test_cff_retains_custom_license_url_without_asserting_the_label() -> None:
+    license_doc = {
+        "@type": "CreativeWork",
+        "name": "MIT",
+        "url": "https://example.org/custom-terms",
+    }
+    target = Cff()
+    result = convert(
+        MetadataFormat.CODEMETA, target, {**CODEMETA, "license": license_doc}
+    )
+
+    assert result.value.license is None
+    assert str(result.value.license_url) == license_doc["url"]
+    record = result.transformations[-1]
+    assert record.target_format == "cff"
+    assert record.source_data["licenses"] == [
+        {"name": "MIT", "url": license_doc["url"]}
+    ]
+    assert any(issue.path == "licenses[0]" for issue in record.issues)
+
+
+def test_invalid_license_url_is_retained_with_source_diagnostic() -> None:
+    result = convert("codemeta", "cff", {**CODEMETA, "license": "https://"})
+    inbound = result.transformations[0]
+    assert inbound.source_data["license"] == "https://"
+    assert any(issue.path == "license[0]" for issue in inbound.issues)
+    assert result.value.license is None
+    assert result.value.license_url is None
+
+
+def test_conflicting_license_identifiers_are_preserved_in_transformation() -> None:
+    license_doc = {
+        "@type": "CreativeWork",
+        "identifier": "MIT",
+        "url": "https://spdx.org/licenses/Apache-2.0",
+    }
+    result = convert(
+        MetadataFormat.CODEMETA, Cff(), {**CODEMETA, "license": license_doc}
+    )
+
+    assert result.value.license is None
+    assert result.value.license_url is None
+    record = result.transformations[-1]
+    assert record.source_data["licenses"] == [
+        {"identifier": "MIT", "url": license_doc["url"]}
+    ]
+    assert any(
+        "conflicting SPDX identifiers" in issue.message for issue in record.issues
+    )
 
 
 @pytest.mark.parametrize("statement, expected", [("MIT", "MIT"), ("ISC", None)])

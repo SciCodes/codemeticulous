@@ -4,11 +4,17 @@ from collections.abc import Mapping
 from typing import Literal, overload
 
 from pydantic import BaseModel, ValidationError
+from pydantic_core import to_jsonable_python
 
 from codemeticulous.codemeta.convert import codemeta_to_software_metadata
 from codemeticulous.codemeta.models import CodeMetaV3
-from codemeticulous.conversion import ConversionError, ConversionResult
-from codemeticulous.formats import SOURCE_FORMATS, InputFormat, MetadataFormat
+from codemeticulous.conversion import ConversionError, ConversionResult, Transformation
+from codemeticulous.formats import (
+    SOURCE_FORMATS,
+    InputFormat,
+    MetadataFormat,
+    SoftwareMetadataVersion,
+)
 from codemeticulous.models import SoftwareMetadata
 from codemeticulous.provenance import CollectedSoftwareMetadata, validate_collection
 from codemeticulous.targets import MODEL_TARGETS, TARGET_FORMATS, ModelT, Target
@@ -128,8 +134,38 @@ def convert(
         raise ConversionError("Pass two format names or a MetadataFormat and a Target.")
     canonical = _canonicalize(source_format, source_data)
     outbound = target._convert(canonical.value)
+    transformations = []
+    if canonical.issues:
+        submitted = (
+            dict(source_data) if isinstance(source_data, Mapping) else source_data
+        )
+        transformations.append(
+            Transformation(
+                source_format=source_format.value,
+                target_format=MetadataFormat.SOFTWARE_METADATA.value,
+                target_version=SoftwareMetadataVersion.V1.value,
+                issues=canonical.issues,
+                source_data=to_jsonable_python(submitted, by_alias=True, fallback=str),
+            )
+        )
+    if outbound.issues:
+        transformations.append(
+            Transformation(
+                source_format=MetadataFormat.SOFTWARE_METADATA.value,
+                target_format=target.name,
+                target_version=target.version.value,
+                issues=outbound.issues,
+                source_data=(
+                    None
+                    if source_format is MetadataFormat.COLLECTED_SOFTWARE_METADATA
+                    else canonical.value.model_dump(mode="json", exclude_none=True)
+                ),
+            )
+        )
     return ConversionResult(
-        value=outbound.value, issues=canonical.issues + outbound.issues
+        value=outbound.value,
+        issues=canonical.issues + outbound.issues,
+        transformations=tuple(transformations),
     )
 
 
