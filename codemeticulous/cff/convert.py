@@ -28,17 +28,17 @@ from codemeticulous.cff.identifiers import (
 from codemeticulous.cff.models import (
     CitationFileFormat,
     Entity,
-    LicenseEnum,
     Person,
     Reference,
+    ReferenceType,
+    SpdxLicenseId,
 )
-from codemeticulous.cff.models import Type1 as ReferenceType
 
 _DOI = re.compile(
     r"^(?:https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}(?:\.\d+)?/[A-Za-z0-9:/_;\-.()\[\]\\]+)$"
 )
 _SWH = re.compile(r"^swh:1:(?:snp|rel|rev|dir|cnt):[0-9a-fA-F]{40}$")
-_SPDX = {item.value for item in LicenseEnum}
+_SPDX = {item.value for item in SpdxLicenseId}
 
 
 def _issue(path: str, message: str) -> ConversionIssue:

@@ -8,6 +8,9 @@ with options:
     --use-default-kwarg \
     --enum-field-as-literal one \
     --use-field-description \
+    --model-name-map scripts/cff-model-names.json \
+    --type-overrides '{"Month":"codemeticulous.cff.types.PublicationMonth","Month1":"codemeticulous.cff.types.PublicationMonth"}' \
+    --remove-unused-models-beside-type-overrides \
     --disable-timestamp
 
 MANUAL CHANGES:
@@ -25,10 +28,11 @@ from typing import List, Literal, Optional, Union
 
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, RootModel
 
+from codemeticulous.cff.types import PublicationMonth
 from codemeticulous.mixins import ByAliasExcludeNoneMixin
 
 
-class Type(Enum):
+class CitationType(Enum):
     dataset = "dataset"
     software = "software"
 
@@ -285,7 +289,7 @@ class Country(Enum):
     ZW = "ZW"
 
 
-class LicenseEnum(Enum):
+class SpdxLicenseId(Enum):
     field_0BSD = "0BSD"
     AAL = "AAL"
     Abstyles = "Abstyles"
@@ -747,7 +751,7 @@ class LicenseEnum(Enum):
     ZPL_2_1 = "ZPL-2.1"
 
 
-class PostCode1(RootModel[str]):
+class PostalCodeText(RootModel[str]):
     model_config = ConfigDict(
         populate_by_name=True,
     )
@@ -757,7 +761,7 @@ class PostCode1(RootModel[str]):
     """
 
 
-class End(RootModel[str]):
+class EndPage(RootModel[str]):
     model_config = ConfigDict(
         populate_by_name=True,
     )
@@ -777,7 +781,7 @@ class Issue(RootModel[str]):
     """
 
 
-class LocEnd(RootModel[str]):
+class EndLine(RootModel[str]):
     model_config = ConfigDict(
         populate_by_name=True,
     )
@@ -787,7 +791,7 @@ class LocEnd(RootModel[str]):
     """
 
 
-class LocStart(RootModel[str]):
+class StartLine(RootModel[str]):
     model_config = ConfigDict(
         populate_by_name=True,
     )
@@ -795,31 +799,6 @@ class LocStart(RootModel[str]):
     """
     The line of code in the file where the work starts.
     """
-
-
-class Month(RootModel[int]):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    root: int = Field(..., ge=1, le=12)
-    """
-    The month in which a work has been published.
-    """
-
-
-class Month1(Enum):
-    field_1 = "1"
-    field_2 = "2"
-    field_3 = "3"
-    field_4 = "4"
-    field_5 = "5"
-    field_6 = "6"
-    field_7 = "7"
-    field_8 = "8"
-    field_9 = "9"
-    field_10 = "10"
-    field_11 = "11"
-    field_12 = "12"
 
 
 class Number(RootModel[str]):
@@ -862,7 +841,7 @@ class Section(RootModel[str]):
     """
 
 
-class Start(RootModel[str]):
+class StartPage(RootModel[str]):
     model_config = ConfigDict(
         populate_by_name=True,
     )
@@ -881,7 +860,7 @@ class Status(Enum):
     submitted = "submitted"
 
 
-class Type1(Enum):
+class ReferenceType(Enum):
     art = "art"
     article = "article"
     audiovisual = "audiovisual"
@@ -931,20 +910,20 @@ class Type1(Enum):
     website = "website"
 
     @staticmethod
-    def from_canonical(resource_type: str) -> Type1 | None:
+    def from_canonical(resource_type: str) -> ReferenceType | None:
         """Map a supported canonical resource type to a CFF reference type."""
         return _REFERENCE_TYPES_BY_CANONICAL_NAME.get(resource_type.lower())
 
 
 _REFERENCE_TYPES_BY_CANONICAL_NAME = {
-    "software": Type1.software,
-    "software-code": Type1.software_code,
-    "software_code": Type1.software_code,
-    "article": Type1.article,
-    "scholarlyarticle": Type1.article,
-    "book": Type1.book,
-    "blog": Type1.blog,
-    "website": Type1.website,
+    "software": ReferenceType.software,
+    "software-code": ReferenceType.software_code,
+    "software_code": ReferenceType.software_code,
+    "article": ReferenceType.article,
+    "scholarlyarticle": ReferenceType.article,
+    "book": ReferenceType.book,
+    "blog": ReferenceType.blog,
+    "website": ReferenceType.website,
 }
 
 
@@ -978,7 +957,7 @@ class YearOriginal(RootModel[str]):
     """
 
 
-class Version1(RootModel[str]):
+class VersionText(RootModel[str]):
     model_config = ConfigDict(
         populate_by_name=True,
     )
@@ -1042,7 +1021,7 @@ class Entity(BaseModel):
     """
     The entity's orcid.
     """
-    post_code: Optional[Union[PostCode1, float]] = Field(
+    post_code: Optional[Union[PostalCodeText, float]] = Field(
         default=None, alias="post-code"
     )
     """
@@ -1062,7 +1041,7 @@ class Entity(BaseModel):
     """
 
 
-class Identifier1(BaseModel):
+class DoiIdentifier(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1089,7 +1068,7 @@ class Identifier1(BaseModel):
     """
 
 
-class Identifier2(BaseModel):
+class UrlIdentifier(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1109,7 +1088,7 @@ class Identifier2(BaseModel):
     value: AnyUrl
 
 
-class Identifier3(BaseModel):
+class SwhIdentifier(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1142,7 +1121,7 @@ class Identifier3(BaseModel):
     """
 
 
-class Identifier4(BaseModel):
+class OtherIdentifier(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1162,11 +1141,11 @@ class Identifier4(BaseModel):
     value: str = Field(..., min_length=1)
 
 
-class License1(RootModel[List[LicenseEnum]]):
+class LicenseAlternatives(RootModel[List[SpdxLicenseId]]):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    root: List[LicenseEnum] = Field(
+    root: List[SpdxLicenseId] = Field(
         ...,
         examples=[["Apache-2.0", "MIT"], ["GPL-3.0", "GPL-3.0-or-later"]],
         min_length=1,
@@ -1235,7 +1214,7 @@ class Person(BaseModel):
     """
     The person's ORCID.
     """
-    post_code: Optional[Union[PostCode1, float]] = Field(
+    post_code: Optional[Union[PostalCodeText, float]] = Field(
         default=None, alias="post-code"
     )
     """
@@ -1379,7 +1358,7 @@ class Reference(BaseModel):
     """
     The editor(s) of a series in which a work has been published.
     """
-    end: Optional[Union[int, End]] = None
+    end: Optional[Union[int, EndPage]] = None
     """
     The end page of the work.
     """
@@ -1396,7 +1375,7 @@ class Reference(BaseModel):
     The format in which a work is represented.
     """
     identifiers: Optional[
-        List[Union[Identifier1, Identifier2, Identifier3, Identifier4]]
+        List[Union[DoiIdentifier, UrlIdentifier, SwhIdentifier, OtherIdentifier]]
     ] = Field(default=None, min_length=1)
     """
     The identifier(s) of the work.
@@ -1437,7 +1416,7 @@ class Reference(BaseModel):
     """
     The language identifier(s) of the work according to ISO 639 language strings.
     """
-    license: Optional[Union[LicenseEnum, License1]] = None
+    license: Optional[Union[SpdxLicenseId, LicenseAlternatives]] = None
     """
     An SPDX license identifier.
     """
@@ -1445,11 +1424,11 @@ class Reference(BaseModel):
     """
     The URL of the license text under which the work is licensed (only for non-standard licenses not included in the SPDX License List).
     """
-    loc_end: Optional[Union[int, LocEnd]] = Field(default=None, alias="loc-end")
+    loc_end: Optional[Union[int, EndLine]] = Field(default=None, alias="loc-end")
     """
     The line of code in the file where the work ends.
     """
-    loc_start: Optional[Union[int, LocStart]] = Field(default=None, alias="loc-start")
+    loc_start: Optional[Union[int, StartLine]] = Field(default=None, alias="loc-start")
     """
     The line of code in the file where the work starts.
     """
@@ -1461,7 +1440,7 @@ class Reference(BaseModel):
     """
     The medium of the work.
     """
-    month: Optional[Union[Month, Month1]] = None
+    month: PublicationMonth | None = None
     """
     The month in which a work has been published.
     """
@@ -1533,7 +1512,7 @@ class Reference(BaseModel):
     """
     The sender(s) of a personal communication.
     """
-    start: Optional[Union[int, Start]] = None
+    start: Optional[Union[int, StartPage]] = None
     """
     The start page of the work.
     """
@@ -1559,7 +1538,7 @@ class Reference(BaseModel):
     """
     The translator(s) of a work.
     """
-    type: Type1
+    type: ReferenceType
     """
     The type of the work.
     """
@@ -1567,7 +1546,7 @@ class Reference(BaseModel):
     """
     The URL of the work.
     """
-    version: Optional[Union[Version1, float]] = None
+    version: Optional[Union[VersionText, float]] = None
     """
     The version of the work.
     """
@@ -1637,7 +1616,7 @@ class CitationFileFormatV120(ByAliasExcludeNoneMixin, BaseModel):
     The DOI of the work (i.e., 10.5281/zenodo.1003150, not the resolver URL http://doi.org/10.5281/zenodo.1003150).
     """
     identifiers: Optional[
-        List[Union[Identifier1, Identifier2, Identifier3, Identifier4]]
+        List[Union[DoiIdentifier, UrlIdentifier, SwhIdentifier, OtherIdentifier]]
     ] = Field(default=None, min_length=1)
     """
     The identifiers of the software or dataset.
@@ -1646,7 +1625,7 @@ class CitationFileFormatV120(ByAliasExcludeNoneMixin, BaseModel):
     """
     Keywords that describe the work.
     """
-    license: Optional[Union[LicenseEnum, License1]] = None
+    license: Optional[Union[SpdxLicenseId, LicenseAlternatives]] = None
     """
     An SPDX license identifier.
     """
@@ -1700,7 +1679,7 @@ class CitationFileFormatV120(ByAliasExcludeNoneMixin, BaseModel):
     """
     The name of the software or dataset.
     """
-    type: Optional[Type] = None
+    type: Optional[CitationType] = None
     """
     The type of the work.
     """
@@ -1708,7 +1687,7 @@ class CitationFileFormatV120(ByAliasExcludeNoneMixin, BaseModel):
     """
     The URL of a landing page/website for the software or dataset.
     """
-    version: Optional[Union[Version1, float]] = None
+    version: Optional[Union[VersionText, float]] = None
     """
     The version of the software or dataset.
     """

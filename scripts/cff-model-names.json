@@ -1,0 +1,17 @@
+{
+  "Type": "CitationType",
+  "Type1": "ReferenceType",
+  "Identifier1": "DoiIdentifier",
+  "Identifier2": "UrlIdentifier",
+  "SwhIdentifier": "SwhIdentifierValue",
+  "Identifier3": "SwhIdentifier",
+  "Identifier4": "OtherIdentifier",
+  "LicenseEnum": "SpdxLicenseId",
+  "License1": "LicenseAlternatives",
+  "Start": "StartPage",
+  "End": "EndPage",
+  "LocStart": "StartLine",
+  "LocEnd": "EndLine",
+  "PostCode1": "PostalCodeText",
+  "Version1": "VersionText"
+}

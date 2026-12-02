@@ -8,6 +8,7 @@ with options:
     --use-default-kwarg \
     --enum-field-as-literal one \
     --use-field-description \
+    --model-name-map scripts/datacite-model-names.json \
     --disable-timestamp
 
 MANUAL CHANGES:
@@ -347,7 +348,7 @@ class RelatedObject(BaseModel):
     resourceTypeGeneral: Optional[ResourceTypeGeneral] = None
 
 
-class RelationType1(Enum):
+class MetadataRelationType(Enum):
     HasMetadata = "HasMetadata"
     IsMetadataFor = "IsMetadataFor"
 
@@ -356,7 +357,7 @@ class RelatedObjectIf(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    relationType: Optional[RelationType1] = None
+    relationType: Optional[MetadataRelationType] = None
 
 
 class RelatedObjectElse(BaseModel):

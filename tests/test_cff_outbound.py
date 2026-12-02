@@ -1,6 +1,7 @@
 from datetime import date
 
 import pytest
+from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import ValidationError
 
 from codemeticulous.cff import (
@@ -10,6 +11,7 @@ from codemeticulous.cff import (
     UrlIdentifier,
 )
 from codemeticulous.cff.convert import software_metadata_to_cff
+from codemeticulous.cff.models import Reference
 from codemeticulous.conversion import ConversionError
 from codemeticulous.models import (
     Affiliation,
@@ -20,6 +22,52 @@ from codemeticulous.models import (
     RelatedResource,
     SoftwareMetadata,
 )
+from codemeticulous.validation import cff_validator, load_cff_document
+
+
+@pytest.mark.parametrize(
+    "month, expected",
+    [("1", 1), ('"3"', 3), ("03", 3), ("3.0", 3), ("12", 12), ('"12"', 12)],
+)
+def test_reference_month_normalizes_supported_values(month: str, expected: int) -> None:
+    document = load_cff_document(
+        f"type: book\ntitle: Example\nauthors: [{{name: Group}}]\nmonth: {month}\n"
+    )
+    _validate_reference_against_cff_schema(document)
+    reference = Reference.model_validate(document)
+
+    assert type(reference.month) is int
+    assert reference.month == expected
+    assert reference.model_dump(mode="json")["month"] == expected
+
+
+@pytest.mark.parametrize("month", [0, 13, "03", "13", "3.0", True, 3.5])
+def test_reference_month_rejects_coercion_and_out_of_range_values(
+    month: object,
+) -> None:
+    document = {
+        "type": "book",
+        "title": "Example",
+        "authors": [{"name": "Group"}],
+        "month": month,
+    }
+    with pytest.raises(SchemaValidationError) as error:
+        _validate_reference_against_cff_schema(document)
+    assert list(error.value.absolute_path) == ["references", 0, "month"]
+    with pytest.raises(ValidationError, match="month"):
+        Reference.model_validate(document)
+
+
+def _validate_reference_against_cff_schema(reference: object) -> None:
+    cff_validator().validate(
+        {
+            "cff-version": "1.2.0",
+            "title": "Demo",
+            "message": "Please cite this software.",
+            "authors": [{"name": "Group"}],
+            "references": [reference],
+        }
+    )
 
 
 def person(name: str = "Ada Lovelace") -> Agent:
