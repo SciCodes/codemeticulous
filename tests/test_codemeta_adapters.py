@@ -1,5 +1,6 @@
 from datetime import date
 
+from codemeticulous import convert, validate_collection
 from codemeticulous.codemeta.convert import (
     codemeta_to_software_metadata,
     software_metadata_to_codemeta,
@@ -158,6 +159,70 @@ def test_role_resolves_same_field_sibling_without_duplicate_creator() -> None:
     assert [agent.name for agent in result.value.creators] == ["Ada"]
     assert result.value.contributors[0].agent.name == "Ada"
     assert result.value.contributors[0].roles == ["maintainer"]
+
+
+def test_same_name_authors_survive_and_exact_duplicates_collapse() -> None:
+    first = {"@type": "Person", "name": "Ada", "email": "first@example.org"}
+    second = {**first, "email": "second@example.org"}
+    source = CodeMetaV3.model_validate(
+        {"name": "Tool", "author": [first, second, first]}
+    )
+
+    result = codemeta_to_software_metadata(source)
+
+    assert [agent.email for agent in result.value.creators] == [
+        "first@example.org",
+        "second@example.org",
+    ]
+
+
+def test_conflicting_actor_records_keep_role_unresolved() -> None:
+    people = [
+        {"@type": "Person", "@id": "p1", "name": "Ada"},
+        {"@type": "Person", "@id": "p1", "name": "Grace"},
+    ]
+    role = {"@type": "Role", "roleName": "maintainer", "author": {"@id": "p1"}}
+    source = {"name": "Tool", "author": [*people, role]}
+
+    result = convert("codemeta", "software-metadata", source)
+
+    assert [agent.name for agent in result.value.creators] == ["Ada", "Grace"]
+    assert result.value.contributors == []
+    assert (result.issues[-2].path, result.issues[-2].message) == (
+        "author[1]",
+        "conflicting actor records share an identifier",
+    )
+    assert (result.issues[-1].path, result.issues[-1].message) == (
+        "author[2]",
+        "role refers to conflicting actor records",
+    )
+    assert result.transformations[0].source_data == source
+
+
+def test_inline_role_actor_keeps_details_that_differ_from_the_sibling() -> None:
+    contributor = {
+        "@type": "Person",
+        "@id": "p1",
+        "name": "Ada",
+        "email": "first@example.org",
+    }
+    role = {
+        "@type": "Role",
+        "roleName": "maintainer",
+        "author": {**contributor, "email": "second@example.org"},
+    }
+    source = CodeMetaV3.model_validate(
+        {"name": "Tool", "contributor": [contributor, role]}
+    )
+
+    result = codemeta_to_software_metadata(source)
+
+    assert [(item.agent.email, item.roles) for item in result.value.contributors] == [
+        ("second@example.org", ["maintainer"]),
+        ("first@example.org", []),
+    ]
+    assert result.issues[-1].path == "contributor[1].author"
+    assert result.issues[-1].message == "conflicting actor records share an identifier"
 
 
 def test_contributor_role_replaces_concrete_sibling_contribution() -> None:
@@ -365,6 +430,10 @@ def test_relations_use_neutral_names_and_preserve_resource_types() -> None:
             RelatedResource(
                 relation="requires", resource_type="SoftwareSourceCode", title="Source"
             ),
+            RelatedResource(relation="has_part", resource_type="Dataset", title="Data"),
+            RelatedResource(
+                relation="is_part_of", resource_type="ScholarlyArticle", title="Paper"
+            ),
         ],
     )
 
@@ -372,6 +441,69 @@ def test_relations_use_neutral_names_and_preserve_resource_types() -> None:
 
     assert payload["citation"]["@type"] == "WebApplication"
     assert payload["softwareRequirements"]["@type"] == "SoftwareSourceCode"
+    assert payload["hasPart"]["@type"] == "Dataset"
+    assert payload["isPartOf"]["@type"] == "ScholarlyArticle"
+
+
+def test_related_type_loss_is_recorded_in_provenance() -> None:
+    relations = [
+        {
+            "relation": "requires",
+            "resource_type": "Dataset",
+            "title": "Input data",
+            "url": "https://example.org/data",
+        },
+        {"relation": "requires", "resource_type": "Dataset", "title": "Offline data"},
+        {
+            "relation": "same_as",
+            "resource_type": "WebApplication",
+            "url": "https://example.org/tool",
+        },
+        {"relation": "cites", "title": "Untyped reference"},
+    ]
+    metadata = {"title": "Tool", "relations": relations}
+    collection = validate_collection(
+        {
+            "metadata": metadata,
+            "sources": [
+                {
+                    "id": "source",
+                    "uri": "https://example.org/source",
+                    "kind": "metadata",
+                    "retrieved_at": "2026-12-01T00:00:00Z",
+                }
+            ],
+            "fields": [
+                {
+                    "path": path,
+                    "status": "retrieved",
+                    "evidence": [
+                        {
+                            "source_id": "source",
+                            "acquisition": "retrieved",
+                            "value": value,
+                        }
+                    ],
+                }
+                for path, value in metadata.items()
+            ],
+        }
+    )
+    result = convert("collected-software-metadata", "codemeta", collection)
+
+    payload = result.value.to_jsonld()
+    assert payload["softwareRequirements"] == "https://example.org/data"
+    assert payload["sameAs"] == "https://example.org/tool"
+    assert payload["citation"]["@type"] == "CreativeWork"
+    updated = collection.with_transformations(*result.transformations)
+    assert updated.metadata == collection.metadata
+    assert updated.fields[1].evidence[0].value == relations
+    (record,) = updated.transformations
+    assert [issue.path for issue in record.issues] == [
+        f"relations[{index}].resource_type" for index in range(len(relations))
+    ]
+    assert "only the URL was emitted" in record.issues[0].message
+    assert "relation was omitted" in record.issues[1].message
 
 
 def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:

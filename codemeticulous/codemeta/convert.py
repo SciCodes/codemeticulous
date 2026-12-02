@@ -100,8 +100,10 @@ def _identifier(value: Any) -> Identifier | None:
         if value.value is None:
             return None
         identifier_value = str(value.value)
-        if (value.property_id or "").lower() == "doi":
-            identifier_value = normalize_doi(identifier_value) or identifier_value
+        if not value.property_id or value.property_id.lower() == "doi":
+            doi = normalize_doi(identifier_value)
+            if doi is not None:
+                return Identifier(value=doi, scheme=value.property_id or "DOI")
         return Identifier(value=identifier_value, scheme=value.property_id)
     if isinstance(value, str):
         candidate = value.strip()
@@ -123,6 +125,36 @@ def _source_identifiers(
         else:
             result.append(identifier)
     return result
+
+
+def _metadata_identifiers(
+    data: CodeMetaV3, issues: list[ConversionIssue]
+) -> list[Identifier]:
+    identifiers = _source_identifiers(data.identifier, "identifier", issues)
+    if not data.id:
+        return identifiers
+
+    node_id = _identifier(data.id) or Identifier(value=data.id)
+    identifiers.insert(0, node_id)
+    if node_id.scheme != "DOI":
+        return identifiers
+
+    primary_key = doi_comparison_key(node_id.value)
+    for identifier in identifiers[1:]:
+        if (identifier.scheme or "").lower() != "doi":
+            continue
+        doi = normalize_doi(identifier.value)
+        if doi is None or doi_comparison_key(doi) == primary_key:
+            continue
+        issues.append(
+            _issue(
+                "@id",
+                "@id and identifier contain distinct DOIs with an unclear relationship. "
+                "@id takes precedence as the primary DOI.",
+            )
+        )
+        break
+    return identifiers
 
 
 def _source_identifier(
@@ -164,33 +196,48 @@ def _year(value: Any) -> int | None:
     return None
 
 
-def _actor_index(values: list[Any]) -> dict[str, Any]:
-    return {
-        item.id: item
-        for item in values
-        if isinstance(item, (Person, Organization)) and item.id
-    }
+def _is_actor_reference(actor: Person | Organization) -> bool:
+    return bool(actor.id) and actor.model_fields_set <= {"id", "type", "context"}
 
 
-def _agent(
-    value: Any,
+def _actor_index(values: list[Any]) -> dict[str, list[Person | Organization]]:
+    actors: dict[str, list[Person | Organization]] = {}
+    for item in values:
+        if not isinstance(item, (Person, Organization)) or not item.id:
+            continue
+        if _is_actor_reference(item):
+            continue
+        candidates = actors.setdefault(item.id, [])
+        if item not in candidates:
+            candidates.append(item)
+    return actors
+
+
+def _role_actor(
+    role: Role,
+    actors_by_id: dict[str, list[Person | Organization]],
     path: str,
     issues: list[ConversionIssue],
-    concrete_by_id: dict[str, Any],
-) -> Agent | None:
-    if isinstance(value, Role):
-        nested = value.author
-        if isinstance(nested, str):
-            nested = concrete_by_id.get(nested)
-        elif getattr(nested, "id", None) in concrete_by_id:
-            nested = concrete_by_id[nested.id]
-        if nested is None and value.id:
-            nested = concrete_by_id.get(value.id)
-        if nested is None:
-            issues.append(_issue(path, "role has no resolvable actor"))
-            return None
-        return _agent(nested, f"{path}.author", issues, concrete_by_id)
+) -> Person | Organization | None:
+    actor = role.author
+    if isinstance(actor, (Person, Organization)):
+        if not _is_actor_reference(actor):
+            return actor
+        reference = actor.id
+    else:
+        reference = actor if actor is not None else role.id
 
+    candidates = actors_by_id.get(reference, []) if reference is not None else []
+    if len(candidates) == 1:
+        return candidates[0]
+    if candidates:
+        issues.append(_issue(path, "role refers to conflicting actor records"))
+    else:
+        issues.append(_issue(path, "role has no resolvable actor"))
+    return None
+
+
+def _agent(value: object, path: str, issues: list[ConversionIssue]) -> Agent | None:
     if isinstance(value, str):
         issues.append(_issue(path, "untyped agent string mapped to kind 'unknown'"))
         return Agent(kind="unknown", name=value)
@@ -243,11 +290,6 @@ def _agent(
     )
 
 
-def _agent_key(agent: Agent) -> tuple[str, str]:
-    identity = agent.identifiers[0].value if agent.identifiers else agent.name
-    return agent.kind or "unknown", identity
-
-
 def _actor_values(
     value: Any,
     path: str,
@@ -255,37 +297,45 @@ def _actor_values(
     include_role_agents: bool = False,
 ) -> tuple[list[Agent], list[Contribution]]:
     values = _items(value)
-    concrete_by_id = _actor_index(values)
-    agents: list[Agent] = []
+    actors_by_id = _actor_index(values)
+    agents: dict[str, Agent] = {}
     contributions: list[Contribution] = []
-    creator_keys: set[tuple[str, str]] = set()
+    role_agents: set[str] = set()
+    seen_by_identifier: dict[tuple[str, str], str] = {}
     for index, item in enumerate(values):
         item_path = f"{path}[{index}]"
-        if isinstance(item, Role):
-            agent = _agent(item, item_path, issues, concrete_by_id)
-            if agent is not None:
-                contributions.append(
-                    Contribution(
-                        agent=agent,
-                        roles=[item.role_name] if item.role_name else [],
-                    )
-                )
-                if include_role_agents and _agent_key(agent) not in creator_keys:
-                    agents.append(agent)
-                    creator_keys.add(_agent_key(agent))
-            continue
-        agent = _agent(item, item_path, issues, concrete_by_id)
+        role = item if isinstance(item, Role) else None
+        actor = item
+        if role is not None:
+            actor = _role_actor(role, actors_by_id, item_path, issues)
+            if actor is None:
+                continue
+        actor_path = f"{item_path}.author" if role is not None else item_path
+        agent = _agent(actor, actor_path, issues)
         if agent is None:
             continue
-        key = _agent_key(agent)
-        if key in creator_keys:
-            continue
-        creator_keys.add(key)
-        agents.append(agent)
-    if not include_role_agents and contributions:
-        role_keys = {_agent_key(contribution.agent) for contribution in contributions}
-        agents = [agent for agent in agents if _agent_key(agent) not in role_keys]
-    return agents, contributions
+        key = agent.model_dump_json()
+        has_conflicting_identity = False
+        for identity in agent.identifiers:
+            identifier = ((identity.scheme or "").casefold(), identity.value)
+            previous = seen_by_identifier.setdefault(identifier, key)
+            if previous != key:
+                has_conflicting_identity = True
+        if has_conflicting_identity:
+            issues.append(
+                _issue(actor_path, "conflicting actor records share an identifier")
+            )
+        if role is not None:
+            roles = [role.role_name] if role.role_name else []
+            contributions.append(Contribution(agent=agent, roles=roles))
+            role_agents.add(key)
+        if role is None or include_role_agents:
+            agents.setdefault(key, agent)
+
+    if not include_role_agents:
+        for key in role_agents:
+            agents.pop(key, None)
+    return list(agents.values()), contributions
 
 
 def _related(
@@ -458,7 +508,7 @@ def codemeta_to_software_metadata(
     publisher = None
     if data.publisher:
         publisher_values = _items(data.publisher)
-        publisher = _agent(publisher_values[0], "publisher[0]", issues, {})
+        publisher = _agent(publisher_values[0], "publisher[0]", issues)
         if len(publisher_values) > 1:
             issues.extend(
                 _issue(f"publisher[{i}]", "additional publishers are unsupported")
@@ -484,7 +534,7 @@ def codemeta_to_software_metadata(
         url=_source_url(data.url, "url", issues),
         repository_code=data.code_repository,
         download_url=_source_url(data.download_url, "downloadUrl", issues),
-        identifiers=_source_identifiers(data.identifier, "identifier", issues),
+        identifiers=_metadata_identifiers(data, issues),
         keywords=[str(item) for item in _items(data.keywords)],
         licenses=licenses,
         license_relationship=relationship,
@@ -498,22 +548,6 @@ def codemeta_to_software_metadata(
         release_notes=[str(item) for item in _items(data.release_notes)],
         relations=relations,
     )
-    if data.id:
-        node_id = _identifier(data.id) or Identifier(value=data.id)
-        node_doi_key = doi_comparison_key(node_id.value)
-        if node_id.scheme == "DOI" and any(
-            (doi := normalize_doi(item.value)) is not None
-            and doi_comparison_key(doi) != node_doi_key
-            for item in metadata.identifiers
-            if (item.scheme or "").lower() == "doi"
-        ):
-            issues.append(
-                _issue(
-                    "@id",
-                    "@id and identifier contain distinct DOIs with an unclear relationship",
-                )
-            )
-        metadata.identifiers.insert(0, node_id)
     for field in UNSUPPORTED_SOURCE_FIELDS:
         if _field_value(data, field) is not None:
             issues.append(
@@ -584,8 +618,32 @@ def _provider_agent(
 
 
 def _provider_related(
-    resource: RelatedResource, path: str, issues: list[ConversionIssue]
-) -> Any:
+    resource: RelatedResource, field: str, path: str, issues: list[ConversionIssue]
+) -> CreativeWork | str | None:
+    resource_type = resource.resource_type
+    has_details = any(
+        (resource.identifier, resource.title, resource_type, resource.creators)
+    )
+    if resource.url and not has_details:
+        return resource.url
+
+    accepts_type = field != "softwareRequirements" or resource_type in (
+        None,
+        "SoftwareSourceCode",
+    )
+    if field == "sameAs" or not accepts_type:
+        detail = (
+            f"resource type {resource_type!r}" if resource_type else "resource details"
+        )
+        action = "only the URL was emitted" if resource.url else "relation was omitted"
+        issues.append(
+            _issue(
+                f"{path}.resource_type" if resource_type else path,
+                f"CodeMeta {field} cannot represent {detail} in this relation; {action}",
+            )
+        )
+        return resource.url or None
+
     kwargs: dict[str, Any] = {"name": resource.title}
     if resource.url:
         kwargs["url"] = resource.url
@@ -599,11 +657,21 @@ def _provider_related(
             _provider_agent(agent, f"{path}.creators[{i}]", issues)
             for i, agent in enumerate(resource.creators)
         ]
-    if resource.relation == "requires":
+    if resource_type is None:
+        resource_type = (
+            "SoftwareSourceCode" if field == "softwareRequirements" else "CreativeWork"
+        )
+        issues.append(
+            _issue(
+                f"{path}.resource_type",
+                f"CodeMeta object emitted with default type {resource_type}",
+            )
+        )
+    if field == "softwareRequirements":
         return SoftwareSourceCode(**kwargs)
-    if resource.resource_type == "ScholarlyArticle":
+    if field == "citation" and resource_type == "ScholarlyArticle":
         return ScholarlyArticle(**kwargs)
-    return CreativeWork(type=resource.resource_type or "CreativeWork", **kwargs)
+    return CreativeWork(type=resource_type, **kwargs)
 
 
 def software_metadata_to_codemeta(
@@ -704,29 +772,16 @@ def software_metadata_to_codemeta(
             )
         )
 
-    relation_values: dict[str, list[Any]] = {}
+    relation_values: dict[str, list[CreativeWork | str]] = {}
     for relation_index, resource in enumerate(data.relations):
         field = REVERSE_RELATIONS.get(resource.relation)
         path = f"relations[{relation_index}]"
         if field is None:
             issues.append(_issue(path, f"unsupported relation {resource.relation!r}"))
             continue
-        if (
-            not any(
-                (
-                    resource.identifier,
-                    resource.title,
-                    resource.resource_type,
-                    resource.creators,
-                )
-            )
-            and resource.url
-        ):
-            relation_values.setdefault(field, []).append(resource.url)
-        else:
-            relation_values.setdefault(field, []).append(
-                _provider_related(resource, path, issues)
-            )
+        mapped = _provider_related(resource, field, path, issues)
+        if mapped is not None:
+            relation_values.setdefault(field, []).append(mapped)
 
     for field, values in relation_values.items():
         payload[field] = values[0] if len(values) == 1 else values

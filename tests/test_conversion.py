@@ -382,6 +382,7 @@ def test_datacite_json_target_serializes_and_validates_json(tmp_path: Path) -> N
             {"@type": "PropertyValue", "propertyID": "doi", "value": "10.1234/other"},
             True,
         ),
+        ({"@type": "PropertyValue", "value": "https://doi.org/10.1234/other"}, True),
         ("doi:10.1234/EXAMPLE", False),
         ("local-catalog-id", False),
     ],
@@ -389,10 +390,11 @@ def test_datacite_json_target_serializes_and_validates_json(tmp_path: Path) -> N
 def test_warns_about_distinct_codemeta_dois(
     identifier: str | dict[str, str], warns: bool
 ) -> None:
+    source = {**CODEMETA, "identifier": identifier}
     result = convert(
         MetadataFormat.CODEMETA,
         DataCiteXml(DataCiteVersion.V4_6),
-        {**CODEMETA, "identifier": identifier},
+        source,
     )
 
     assert result.value.doi == "10.1234/example"
@@ -401,6 +403,20 @@ def test_warns_about_distinct_codemeta_dois(
         for issue in result.issues
     )
     assert has_warning is warns
+    if warns:
+        assert [
+            item.alternateIdentifier for item in result.value.alternateIdentifiers
+        ] == ["10.1234/other"]
+        inbound = result.transformations[0]
+        assert inbound.source_data == source
+        assert any(
+            issue.path == "@id" and "@id takes precedence" in issue.message
+            for issue in inbound.issues
+        )
+
+        cff = convert(MetadataFormat.CODEMETA, Cff(), source).value
+        assert cff.doi == "10.1234/example"
+        assert [item.value for item in cff.identifiers] == ["10.1234/other"]
 
 
 @pytest.mark.parametrize(
