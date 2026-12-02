@@ -5,6 +5,7 @@ import os
 import stat
 import traceback
 from collections.abc import Mapping
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -244,27 +245,52 @@ def convert_command(
             output_data = _dump_legacy(result.value)
         else:
             output_data = serialize(result.value, target)
-        sidecar_stat = None
-        if provenance_output is not None and collection is not None:
-            updated = collection.with_transformations(*result.transformations)
-            sidecar_data = updated.model_dump_json(indent=2)
-            with provenance_output.open("x", encoding="utf-8") as sidecar:
+        # Keep the sidecar's inode live until rollback has finished.
+        with ExitStack() as open_files, ExitStack() as rollback:
+            sidecar = None
+            sidecar_stat = None
+            if provenance_output is not None and collection is not None:
+                updated = collection.with_transformations(*result.transformations)
+                sidecar_data = updated.model_dump_json(indent=2)
+                sidecar = open_files.enter_context(
+                    provenance_output.open("x", encoding="utf-8")
+                )
                 sidecar_stat = os.fstat(sidecar.fileno())
+                rollback.callback(
+                    _remove_created_sidecar, provenance_output, sidecar_stat
+                )
                 sidecar.write(sidecar_data)
                 sidecar.write("\n")
-        if output_path in (None, "-"):
-            click.echo(output_data)
-        elif source is MetadataFormat.COLLECTED_SOFTWARE_METADATA:
-            _write_collected_output(
-                Path(input_file), Path(output_path), output_data, sidecar_stat
-            )
-        else:
-            with click.open_file(output_path, "w") as output_file:
-                output_file.write(output_data)
+                sidecar.flush()
+            if output_path in (None, "-"):
+                click.echo(output_data)
+            elif source is MetadataFormat.COLLECTED_SOFTWARE_METADATA:
+                _write_collected_output(
+                    Path(input_file), Path(output_path), output_data, sidecar_stat
+                )
+            else:
+                with click.open_file(output_path, "w") as output_file:
+                    output_file.write(output_data)
+            if sidecar is not None:
+                # Close errors must also trigger rollback.
+                sidecar.close()
+            rollback.pop_all()
     except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
         if verbose:
             traceback.print_exc()
         raise click.ClickException(f"Error during conversion: {exc}") from exc
+
+
+def _remove_created_sidecar(path: Path, created: os.stat_result) -> None:
+    try:
+        if os.path.samestat(path.lstat(), created):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        click.echo(
+            f"Could not remove the new provenance sidecar {path}: {exc}", err=True
+        )
 
 
 def _write_collected_output(
@@ -298,7 +324,10 @@ def _write_collected_output(
 )
 @click.option(
     "--version",
-    help="Input schema version. CodeMeta defaults to 3.0. Required for DataCite XML.",
+    help=(
+        "Input schema version. CodeMeta defaults to 3.0. Required for DataCite XML. "
+        "With --schema, also check the selected CodeMeta model."
+    ),
 )
 @click.option("-v", "--verbose", is_flag=True, help="Show exception tracebacks.")
 @click.option(
@@ -385,7 +414,9 @@ def validate(
 
     totals = CollectionSummary()
     model = None
-    if xml_version is None and (validator is None or check_input_model):
+    if xml_version is None and (
+        validator is None or check_input_model or version is not None
+    ):
         model = target.model
 
     def discovery_error(exc: OSError) -> None:
@@ -416,7 +447,7 @@ def validate(
                 _print_finding(finding, profile_name)
         elif profile_name is not None:
             checks = f"profile {profile_name!r}"
-            if check_input_model:
+            if model is not None:
                 checks += f" and the Codemeticulous {target.version.value} input model"
             click.echo(f"{input_file} passed {checks}.")
         elif version is not None:

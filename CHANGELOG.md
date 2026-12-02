@@ -14,6 +14,8 @@
   `unmapped_properties`.
 - Upgrade CodeMeta 3.0 documents to 4.0 directly, preserving compatible source
   properties and reporting incompatible terms and conflicts.
+- Run the selected CodeMeta model check when profile validation specifies a version.
+- Remove the newly created provenance sidecar when an export fails.
 
 ## [0.1.0]
 

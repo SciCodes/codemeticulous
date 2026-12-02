@@ -444,6 +444,75 @@ def test_cli_writes_conversion_losses_to_new_provenance(provenance_file: Path) -
     assert updated.read_bytes() == saved_bytes
 
 
+def test_failed_export_removes_new_sidecar_and_can_be_retried(
+    provenance_file: Path,
+) -> None:
+    original = provenance_file.read_bytes()
+    sidecar = provenance_file.with_name("updated-provenance.json")
+    artifact = provenance_file.parent / "missing" / "codemeta.json"
+    args = [
+        "convert",
+        "--from",
+        "collected-software-metadata",
+        "--to",
+        "codemeta",
+        "--target-version",
+        "3.0",
+        "--provenance-output",
+        str(sidecar),
+        "--output",
+        str(artifact),
+        str(provenance_file),
+    ]
+    runner = CliRunner()
+    failed = runner.invoke(cli, args)
+    assert failed.exit_code == 1, failed.output
+    assert str(artifact) in failed.stderr
+    assert not sidecar.exists()
+
+    artifact.parent.mkdir()
+    retried = runner.invoke(cli, args)
+    assert retried.exit_code == 0, retried.output
+    assert json.loads(artifact.read_text(encoding="utf-8"))["name"] == "Tool"
+    assert validate_collection(json.loads(sidecar.read_text(encoding="utf-8")))
+    assert provenance_file.read_bytes() == original
+
+
+def test_failed_export_keeps_a_replacement_sidecar(
+    provenance_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sidecar = provenance_file.with_name("updated-provenance.json")
+
+    def replace_sidecar_and_fail(*args):
+        sidecar.unlink()
+        sidecar.write_text("replacement", encoding="utf-8")
+        raise OSError("artifact write failed")
+
+    monkeypatch.setattr(
+        "codemeticulous.cli._write_collected_output", replace_sidecar_and_fail
+    )
+    result = CliRunner().invoke(
+        cli,
+        [
+            "convert",
+            "--from",
+            "collected-software-metadata",
+            "--to",
+            "codemeta",
+            "--target-version",
+            "3.0",
+            "--provenance-output",
+            str(sidecar),
+            "--output",
+            str(provenance_file.with_name("codemeta.json")),
+            str(provenance_file),
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "artifact write failed" in result.stderr
+    assert sidecar.read_text(encoding="utf-8") == "replacement"
+
+
 def test_cli_validate_is_independent_of_conversion_targets() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():

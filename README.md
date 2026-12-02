@@ -112,8 +112,8 @@ codemeticulous validate --schema repository.schema.json --discover records \
   --exclude vendor --report jsonl --summary
 ```
 
-Add `--check-input-model` to check the selected CodeMeta model alongside the
-profile. For a CodeMeta 4.0 collection, use it with `--version 4.0`. See
+Add `--version 4.0` to check the CodeMeta 4.0 model alongside the profile.
+Use `--check-input-model` to add the default 3.0 model check. See
 [Community validation profiles][community-validation] for a sample schema and
 the report contract.
 
@@ -165,7 +165,8 @@ validation rejects `DOCTYPE` declarations.
 
 When a collection process has produced `provenance.json`, write the export and
 the updated provenance record to separate paths. The provenance output must
-be a new file.
+be a new file. If the export fails, the CLI removes the sidecar it created so
+you can fix the issue and retry.
 
 ```sh
 mkdir -p build
