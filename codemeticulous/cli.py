@@ -17,7 +17,8 @@ from referencing.exceptions import Unresolvable
 
 from codemeticulous.cff.models import CitationFileFormat
 from codemeticulous.collection import CollectionSummary, FileOutcome, collection_paths
-from codemeticulous.conversion import ConversionError
+from codemeticulous.conversion import ConversionError, ConversionResult
+from codemeticulous.convert import _direct_codemeta_upgrade
 from codemeticulous.convert import convert as convert_metadata
 from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
 from codemeticulous.formats import (
@@ -170,6 +171,7 @@ def convert_command(
 
     With CodeMeta input, omit the output version to keep the original output
     formatting and default schema version. CodeMeta output then defaults to 3.0.
+    A CodeMeta 3.0 to 4.0 upgrade preserves compatible source properties.
     DataCite XML always needs a version.
     """
 
@@ -217,23 +219,31 @@ def convert_command(
         if not isinstance(input_data, Mapping):
             raise ConversionError("Source metadata must be an object")
         collection = None
-        if provenance_output is not None:
+        input_version = CodeMetaVersion(source_version) if source_version else None
+        migrated_document = None
+        result: ConversionResult[Any]
+        migrated = _direct_codemeta_upgrade(source, target, input_data, input_version)
+        if migrated is not None:
+            result, migrated_document = migrated
+        elif provenance_output is not None:
             collection = validate_collection(input_data)
             result = convert_metadata(
                 MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collection
             )
         else:
-            input_version = CodeMetaVersion(source_version) if source_version else None
             result = convert_metadata(
                 source, target, input_data, source_version=input_version
             )
         for issue in result.issues:
             click.echo(f"{issue.path}: {issue.message}", err=True)
-        output_data = (
-            _dump_legacy(result.value)
-            if version is None
-            else serialize(result.value, target)
-        )
+        if migrated_document is not None:
+            output_data = json.dumps(
+                migrated_document, ensure_ascii=False, allow_nan=False, indent=2
+            )
+        elif version is None:
+            output_data = _dump_legacy(result.value)
+        else:
+            output_data = serialize(result.value, target)
         sidecar_stat = None
         if provenance_output is not None and collection is not None:
             updated = collection.with_transformations(*result.transformations)

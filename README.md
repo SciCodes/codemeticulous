@@ -133,6 +133,17 @@ codemeticulous validate --version 4.0 build/codemeta-4/codemeta.json
 
 Use `--source-version 4.0` when converting from the upgraded file.
 
+Codemeticulous upgrades 3.0 to 4.0 directly in the CLI and when the Python API
+uses a `CodeMetaJsonV4()` target with 3.0 input. The CLI writes the migrated
+document, and the Python API returns the validated 4.0 model. The upgrade
+preserves compatible fields such as `@id`, `readme`, and
+structured programming-language entries. It reports changes in how the 4.0
+context interprets values, retained legacy terms, and any values lost to
+conflicts on stderr. A legacy property can remain under its fully qualified
+3.0 name when 4.0 has no equivalent. The upgrade leaves custom extension
+values and nested nodes with their own JSON-LD context as supplied.
+Other conversions, including exports to CFF and DataCite, use `SoftwareMetadata`.
+
 ### Prepare metadata for a DOI deposit
 
 Start with a CodeMeta 3.0 release record containing the release DOI, at least

@@ -71,6 +71,7 @@ follow_imports = "silent"
 files = [
     "codemeticulous/__init__.py",
     "codemeticulous/cli.py",
+    "codemeticulous/codemeta/migrate.py",
     "codemeticulous/conversion.py",
     "codemeticulous/convert.py",
     "codemeticulous/datacite/xml.py",

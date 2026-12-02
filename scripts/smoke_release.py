@@ -52,8 +52,15 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        record_id = "https://doi.org/10.1234/example"
+        readme = "https://example.org/tool/readme"
         issue_tracker = "https://example.org/tool/issues"
         ci = ["https://example.org/tool/ci", "https://example.org/tool/checks"]
+        language = {
+            "@type": "ComputerLanguage",
+            "name": "Python",
+            "url": "https://www.python.org/",
+        }
         cli_version = subprocess.check_output([cli, "--version"], cwd=root, text=True)
         if cli_version.strip() != f"codemeticulous, version {installed}":
             raise RuntimeError(f"Unexpected CLI version output: {cli_version!r}")
@@ -62,12 +69,14 @@ def main() -> None:
                 {
                     "@context": "https://w3id.org/codemeta/3.0",
                     "@type": "SoftwareSourceCode",
-                    "@id": "https://doi.org/10.1234/example",
+                    "@id": record_id,
                     "name": "Example",
                     "description": "A release smoke test.",
                     "fileFormat": "application/zip",
+                    "readme": readme,
                     "issueTracker": issue_tracker,
                     "continuousIntegration": ci,
+                    "programmingLanguage": language,
                     "datePublished": "2024-01-01",
                     "publisher": {"@type": "Organization", "name": "Example Archive"},
                     "author": {
@@ -156,11 +165,19 @@ def main() -> None:
         v3 = json.loads(converted.stdout)
         if (
             v4.get("@context") != "https://w3id.org/codemeta/4.0"
-            or v4.get("encodingFormat") != ["application/zip"]
+            or v4.get("encodingFormat") != "application/zip"
             or v3.get("@context") != "https://w3id.org/codemeta/3.0"
             or v3.get("fileFormat") != ["application/zip"]
         ):
             raise RuntimeError("CodeMeta version or file format did not round-trip")
+        if (
+            v4.get("@id") != record_id
+            or v4.get("readme") != readme
+            or v4.get("programmingLanguage") != language
+        ):
+            raise RuntimeError(
+                "The CodeMeta upgrade changed compatible source properties"
+            )
         for record in (v4, v3):
             if (
                 record.get("issueTracker") != issue_tracker

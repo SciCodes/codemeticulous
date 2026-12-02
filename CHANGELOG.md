@@ -12,6 +12,8 @@
 - Preserve issue tracker and CI links in `SoftwareMetadata` and CodeMeta
   exports. Keep unmatched and partially mapped source values in
   `unmapped_properties`.
+- Upgrade CodeMeta 3.0 documents to 4.0 directly, preserving compatible source
+  properties and reporting incompatible terms and conflicts.
 
 ## [0.1.0]
 
