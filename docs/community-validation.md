@@ -15,9 +15,10 @@ codemeticulous validate --format codemeta \
 - `--schema PATH` applies one community profile to the original JSON document.
   The profile sees submitted values and field names before any model defaults,
   coercion, or migration. This option is available for CodeMeta.
-- `--check-input-model` also runs the existing Codemeticulous CodeMeta 3.0
-  input-model check on the submitted data. A profile can target 4.0 or another
-  version by itself. Without `--schema`, CodeMeta validation uses its input model.
+- `--check-input-model` also runs the selected CodeMeta input model on the
+  submitted data. It defaults to 3.0. Select 4.0 with `--version 4.0`.
+  A profile can target a version on its own. Without `--schema`, CodeMeta
+  validation uses the selected input model.
 - A single invocation accepts multiple input paths. It prepares the profile
   once and continues processing after individual file failures.
 

@@ -59,6 +59,53 @@ def test_cli_codemeta_aliases_keep_their_version_behavior(tmp_path: Path) -> Non
         assert json.loads(versioned.stdout)["name"] == "Tool"
 
 
+def test_cli_selects_codemeta_source_and_target_versions_independently(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "codemeta.json"
+    source.write_text(
+        json.dumps(
+            {
+                "@context": "https://w3id.org/codemeta/4.0",
+                "name": "Tool",
+                "encodingFormat": ["application/zip", "text/plain"],
+                "funding": {"@type": "Grant", "name": "Example grant"},
+                "citation": [
+                    "Ada Lee. A paper about tools. 2024.",
+                    "https://doi.org/10.1234/linked",
+                    "10.1234/bare",
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    args = ["convert", "--from", "codemeta", "--to", "codemeta", str(source)]
+    default_source = runner.invoke(cli, args)
+    assert default_source.exit_code == 1, default_source.output
+    assert "https://w3id.org/codemeta/3.0" in default_source.stderr
+
+    converted = runner.invoke(cli, [*args, "--source-version", "4.0"])
+    assert converted.exit_code == 0, converted.output
+    assert "funding: omitted CodeMeta field" in converted.stderr
+    assert "citation[0]: omitted free-text citation" in converted.stderr
+    v3 = json.loads(converted.stdout)
+    assert v3["@context"] == "https://w3id.org/codemeta/3.0"
+    assert v3["fileFormat"] == ["application/zip", "text/plain"]
+    assert "encodingFormat" not in v3
+    link, identified_work = v3["citation"]
+    assert link == "https://doi.org/10.1234/linked"
+    assert identified_work["identifier"]["value"] == "10.1234/bare"
+
+    source.write_text(converted.stdout, encoding="utf-8")
+    upgraded = runner.invoke(cli, [*args, "--version", "4.0"])
+    assert upgraded.exit_code == 0, upgraded.output
+    v4 = json.loads(upgraded.stdout)
+    assert v4["@context"] == "https://w3id.org/codemeta/4.0"
+    assert v4["encodingFormat"] == v3["fileFormat"]
+    assert "fileFormat" not in v4
+
+
 def test_cli_requires_explicit_opt_out_for_unprovenanced_input() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():

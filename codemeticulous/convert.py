@@ -7,10 +7,11 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import to_jsonable_python
 
 from codemeticulous.codemeta.convert import codemeta_to_software_metadata
-from codemeticulous.codemeta.models import CodeMetaV3
+from codemeticulous.codemeta.models import CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionError, ConversionResult, Transformation
 from codemeticulous.formats import (
     SOURCE_FORMATS,
+    CodeMetaVersion,
     InputFormat,
     MetadataFormat,
     SoftwareMetadataVersion,
@@ -20,24 +21,38 @@ from codemeticulous.provenance import CollectedSoftwareMetadata, validate_collec
 from codemeticulous.targets import MODEL_TARGETS, TARGET_FORMATS, ModelT, Target
 
 SourceData = (
-    Mapping[str, object] | CodeMetaV3 | SoftwareMetadata | CollectedSoftwareMetadata
+    Mapping[str, object]
+    | CodeMetaV3
+    | CodeMetaV4
+    | SoftwareMetadata
+    | CollectedSoftwareMetadata
 )
 
 
 def _canonicalize(
-    source_format: MetadataFormat, source_data: SourceData
+    source_format: MetadataFormat,
+    source_data: SourceData,
+    source_version: CodeMetaVersion | None,
 ) -> ConversionResult[SoftwareMetadata]:
     if source_format is MetadataFormat.CODEMETA:
         try:
+            model: type[CodeMetaV3] | type[CodeMetaV4] = CodeMetaV3
+            if source_version is CodeMetaVersion.V4_0 or (
+                source_version is None and isinstance(source_data, CodeMetaV4)
+            ):
+                model = CodeMetaV4
             if isinstance(source_data, Mapping):
-                source_data = CodeMetaV3.model_validate(dict(source_data))
-            if not isinstance(source_data, CodeMetaV3):
+                source_data = model.model_validate(dict(source_data))
+            if not isinstance(source_data, model):
                 raise ConversionError(
-                    "codemeta source data must be a mapping or CodeMetaV3"
+                    f"codemeta source data must be a mapping or {model.__name__}"
                 )
             return codemeta_to_software_metadata(source_data)
         except ValidationError as exc:
             raise ConversionError(f"Invalid codemeta source: {exc}") from exc
+
+    if source_version is not None:
+        raise ConversionError("A source schema version requires CodeMeta input.")
 
     if source_format is MetadataFormat.SOFTWARE_METADATA:
         try:
@@ -70,7 +85,11 @@ def _canonicalize(
 
 @overload
 def convert(
-    source_format: str, target: str, source_data: SourceData
+    source_format: str,
+    target: str,
+    source_data: SourceData,
+    *,
+    source_version: CodeMetaVersion | None = None,
 ) -> ConversionResult[BaseModel]: ...
 
 
@@ -79,6 +98,8 @@ def convert(
     source_format: InputFormat,
     target: Target[ModelT],
     source_data: Mapping[str, object],
+    *,
+    source_version: CodeMetaVersion | None = None,
 ) -> ConversionResult[ModelT]: ...
 
 
@@ -86,7 +107,9 @@ def convert(
 def convert(
     source_format: Literal[MetadataFormat.CODEMETA],
     target: Target[ModelT],
-    source_data: CodeMetaV3,
+    source_data: CodeMetaV3 | CodeMetaV4,
+    *,
+    source_version: CodeMetaVersion | None = None,
 ) -> ConversionResult[ModelT]: ...
 
 
@@ -110,6 +133,8 @@ def convert(
     source_format: MetadataFormat | str,
     target: Target[ModelT] | str,
     source_data: SourceData,
+    *,
+    source_version: CodeMetaVersion | None = None,
 ) -> ConversionResult[ModelT] | ConversionResult[BaseModel]:
     """Convert metadata using two format names or a MetadataFormat and typed target."""
     if isinstance(source_format, str) and isinstance(target, str):
@@ -132,7 +157,9 @@ def convert(
         target, Target
     ):
         raise ConversionError("Pass two format names or a MetadataFormat and a Target.")
-    canonical = _canonicalize(source_format, source_data)
+    if source_version is not None and not isinstance(source_version, CodeMetaVersion):
+        raise ConversionError("CodeMeta source version must be a CodeMetaVersion.")
+    canonical = _canonicalize(source_format, source_data, source_version)
     outbound = target._convert(canonical.value)
     transformations = []
     if canonical.issues:

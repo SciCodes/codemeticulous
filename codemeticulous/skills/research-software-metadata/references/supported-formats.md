@@ -7,12 +7,12 @@ adapter and this registry records how to invoke it.
 
 | Adapter | Standard | Supported versions | Serialized artifact |
 | --- | --- | --- | --- |
-| `codemeta.json` | CodeMeta | `3.0` | JSON-LD |
+| `codemeta.json` | CodeMeta | `3.0`, `4.0` | JSON-LD |
 | `cff` | Citation File Format | `1.2.0` | YAML (`CITATION.cff`) |
 | `datacite.xml` | DataCite Metadata Schema | `4.5`, `4.6`, `4.7` | XML |
 
-The converter accepts CodeMeta 3.0, canonical SoftwareMetadata 1, or a validated
-`CollectedSoftwareMetadata` contract as input. Agent workflows must use
+The converter accepts CodeMeta 3.0 or 4.0, canonical SoftwareMetadata 1, or a
+validated `CollectedSoftwareMetadata` contract as input. Agent workflows must use
 `collected-software-metadata`; direct canonical input is reserved for trusted
 non-agent callers and requires the CLI's explicit `--allow-unprovenanced`
 opt-out. CFF and DataCite ingestion are not yet implemented as deterministic
@@ -52,10 +52,11 @@ provenance = collected.with_transformations(*result.transformations)
 Use `DataCiteXml(DataCiteVersion.V4_6)` for DataCite XML 4.6 or `Cff()` for
 CFF 1.2.0. Give the augmented sidecar a new output path when using the CLI.
 
-## CodeMeta 3.0
+## CodeMeta 3.0 and 4.0
 
-Use target `codemeta.json`, version `3.0`, and an output such as
-`OUTPUT/codemeta.json`.
+Use target `codemeta.json` and an output such as `OUTPUT/codemeta.json`.
+Choose version `3.0` by default or `4.0` when the request or profile calls
+for it. The Python target for 4.0 is `CodeMetaJsonV4()`.
 
 ## Citation File Format 1.2.0
 

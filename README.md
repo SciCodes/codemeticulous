@@ -11,9 +11,10 @@ collected-software-metadata -/                    -> cff
                                                   -> datacite
 ```
 
-CodeMeta 3.0, canonical `SoftwareMetadata` version 1, and the provenance-bearing
-`CollectedSoftwareMetadata` contract are supported inputs. Target versions are
-CodeMeta 3.0, CFF 1.2.0, DataCite JSON 4.6, and DataCite XML 4.5, 4.6, or 4.7.
+CodeMeta 3.0 and 4.0, canonical `SoftwareMetadata` version 1, and the
+provenance-bearing `CollectedSoftwareMetadata` contract are supported inputs.
+Targets include both CodeMeta versions, CFF 1.2.0, DataCite JSON 4.6, and
+DataCite XML 4.5, 4.6, or 4.7.
 Versioned DataCite XML output is validated offline against the requested XSD.
 Existing CLI conversions from CodeMeta can omit `--version` to retain their
 original output format. Conversions return a `ConversionResult`; its `value` is the target model
@@ -83,11 +84,13 @@ for issue in result.issues:
     print(issue.path, issue.message)
 ```
 
-Use a `MetadataFormat` enum and a typed target for a precise return type. `Cff()` selects
-CFF 1.2.0, `CodeMetaJson()` selects CodeMeta 3.0, and `SoftwareMetadataJson()`
-selects the canonical model's version 1. `DataCiteJson()` uses the DataCite 4.6
-JSON model. For XML, choose a `DataCiteVersion` when constructing
-`DataCiteXml`. Reuse the target for conversion, serialization, and validation.
+Use a `MetadataFormat` enum and a typed target for a precise return type.
+`CodeMetaJson()` selects CodeMeta 3.0 and `CodeMetaJsonV4()` selects 4.0.
+Pass `source_version=CodeMetaVersion.V4_0` to `convert` when the source is a
+CodeMeta 4.0 mapping. `Cff()` selects CFF 1.2.0, `SoftwareMetadataJson()`
+selects the canonical model's version 1, and `DataCiteJson()` uses DataCite
+4.6 JSON. For XML, choose a `DataCiteVersion` when constructing `DataCiteXml`.
+Reuse the target for conversion, serialization, and validation.
 For names read from configuration, use two strings, for example
 `convert(source_format="codemeta", target="cff", source_data=data)`. This form
 accepts the CLI's source names and fixed-version target names. `"datacite"`
@@ -154,7 +157,17 @@ codemeticulous convert --from collected-software-metadata --to codemeta.json --v
   --output output/codemeta.json --provenance-output output/provenance.json provenance.json
 
 codemeticulous validate --format codemeta.json --version 3.0 output/codemeta.json
+
+codemeticulous convert --from codemeta --to codemeta.json --version 4.0 \
+  --output output/codemeta-4.0.json input.json
+codemeticulous validate --format codemeta.json --version 4.0 output/codemeta-4.0.json
+codemeticulous convert --from codemeta --source-version 4.0 --to cff output/codemeta-4.0.json
 ```
+
+CodeMeta input defaults to 3.0. In `convert`, `--source-version` selects the
+input version and `--version` selects the output version. In `validate`,
+`--version` selects the input model, which defaults to 3.0. CodeMeta 4.0
+uses `encodingFormat` for the file formats carried as `fileFormat` in 3.0.
 
 Use `datacite.json` (or `datacite`) for DataCite JSON 4.6, and `datacite.xml`
 for DataCite XML 4.5, 4.6, or 4.7. The format name selects the representation and
@@ -186,8 +199,8 @@ codemeticulous validate --format codemeta \
   --exclude vendor --report jsonl --summary
 ```
 
-Add `--check-input-model` to run the Codemeticulous 3.0 input-model check as
-well. See [Community validation profiles][community-validation] for a sample
+Add `--check-input-model` to apply the selected CodeMeta input model as well.
+See [Community validation profiles][community-validation] for a sample
 schema, supported formats, and exit codes.
 
 [community-validation]: https://github.com/SciCodes/codemeticulous/blob/main/docs/community-validation.md

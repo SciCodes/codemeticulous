@@ -10,8 +10,11 @@ from pydantic import BaseModel
 
 from codemeticulous.cff.convert import software_metadata_to_cff
 from codemeticulous.cff.models import CitationFileFormat
-from codemeticulous.codemeta.convert import software_metadata_to_codemeta
-from codemeticulous.codemeta.models import CodeMetaV3
+from codemeticulous.codemeta.convert import (
+    software_metadata_to_codemeta,
+    software_metadata_to_codemeta_v4,
+)
+from codemeticulous.codemeta.models import CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionResult
 from codemeticulous.datacite.convert import software_metadata_to_datacite
 from codemeticulous.datacite.models import DataCite
@@ -61,6 +64,16 @@ class CodeMetaJson(Target[CodeMetaV3]):
 
     def _convert(self, value: SoftwareMetadata) -> ConversionResult[CodeMetaV3]:
         return software_metadata_to_codemeta(value)
+
+
+@dataclass(frozen=True)
+class CodeMetaJsonV4(Target[CodeMetaV4]):
+    name = MetadataFormat.CODEMETA.value
+    model = CodeMetaV4
+    version = CodeMetaVersion.V4_0
+
+    def _convert(self, value: SoftwareMetadata) -> ConversionResult[CodeMetaV4]:
+        return software_metadata_to_codemeta_v4(value)
 
 
 @dataclass(frozen=True)

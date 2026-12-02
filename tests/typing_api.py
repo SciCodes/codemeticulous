@@ -9,6 +9,8 @@ from codemeticulous import (
     Cff,
     CffVersion,
     CodeMetaJson,
+    CodeMetaJsonV4,
+    CodeMetaVersion,
     ConversionResult,
     DataCiteJson,
     DataCiteVersion,
@@ -22,7 +24,7 @@ from codemeticulous import (
     validate_file,
 )
 from codemeticulous.cff.models import CitationFileFormat
-from codemeticulous.codemeta.models import CodeMetaV3
+from codemeticulous.codemeta.models import CodeMetaV3, CodeMetaV4
 from codemeticulous.datacite.models import DataCite
 
 
@@ -42,6 +44,15 @@ def check_api(data: Mapping[str, object], source_name: str, target_name: str) ->
     assert_type(convert(MetadataFormat.CODEMETA, Cff(), data).value, CitationFileFormat)
     assert_type(
         convert(MetadataFormat.CODEMETA, CodeMetaJson(), data).value, CodeMetaV3
+    )
+    assert_type(
+        convert(
+            MetadataFormat.CODEMETA,
+            CodeMetaJsonV4(),
+            data,
+            source_version=CodeMetaVersion.V4_0,
+        ).value,
+        CodeMetaV4,
     )
     assert_type(convert(MetadataFormat.CODEMETA, DataCiteJson(), data).value, DataCite)
     assert_type(

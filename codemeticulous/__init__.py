@@ -25,6 +25,7 @@ from .formats import (
 from .targets import (
     Cff,
     CodeMetaJson,
+    CodeMetaJsonV4,
     DataCiteJson,
     DataCiteXml,
     SoftwareMetadataJson,
@@ -50,6 +51,7 @@ __all__ = [
     "Cff",
     "CffVersion",
     "CodeMetaJson",
+    "CodeMetaJsonV4",
     "CodeMetaVersion",
     "DataCiteJson",
     "DataCiteVersion",

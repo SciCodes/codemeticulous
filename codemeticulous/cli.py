@@ -20,7 +20,12 @@ from codemeticulous.collection import CollectionSummary, FileOutcome, collection
 from codemeticulous.conversion import ConversionError
 from codemeticulous.convert import convert as convert_metadata
 from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
-from codemeticulous.formats import SOURCE_FORMATS, DataCiteVersion, MetadataFormat
+from codemeticulous.formats import (
+    SOURCE_FORMATS,
+    CodeMetaVersion,
+    DataCiteVersion,
+    MetadataFormat,
+)
 from codemeticulous.provenance import validate_collection
 from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
@@ -37,7 +42,7 @@ from codemeticulous.skills import SKILL_NAMES, install_skill
 from codemeticulous.targets import (
     MODEL_TARGETS,
     TARGET_FORMATS,
-    CodeMetaJson,
+    CodeMetaJsonV4,
     DataCiteXml,
     Target,
 )
@@ -56,9 +61,16 @@ def _parse_target(fmt: MetadataFormat, version: str | None) -> Target[Any]:
             ) from exc
 
     target = MODEL_TARGETS[fmt]
+    if fmt is MetadataFormat.CODEMETA and version == CodeMetaVersion.V4_0.value:
+        return CodeMetaJsonV4()
     if version is not None and version != target.version.value:
+        choices = (
+            ", ".join(item.value for item in CodeMetaVersion)
+            if fmt is MetadataFormat.CODEMETA
+            else target.version.value
+        )
         raise ConversionError(
-            f"Unsupported {fmt.value} version: {version}. Supported: {target.version.value}"
+            f"Unsupported {fmt.value} version: {version}. Supported: {choices}"
         )
     return target
 
@@ -74,6 +86,11 @@ def cli() -> None:
 )
 @click.option(
     "-t", "--to", "target_format", type=click.Choice(TARGET_FORMATS), required=True
+)
+@click.option(
+    "--source-version",
+    type=click.Choice([version.value for version in CodeMetaVersion]),
+    help="CodeMeta input version. Defaults to 3.0.",
 )
 @click.option("--version", help="Exact target schema version.")
 @click.option(
@@ -94,6 +111,7 @@ def cli() -> None:
 @click.argument("input_file", type=click.Path(exists=True, dir_okay=False))
 def convert_command(
     source_format: str,
+    source_version: str | None,
     target_format: str,
     version: str | None,
     input_file: str,
@@ -106,6 +124,8 @@ def convert_command(
 
     source = SOURCE_FORMATS[source_format]
     target_kind = TARGET_FORMATS[target_format]
+    if source_version is not None and source is not MetadataFormat.CODEMETA:
+        raise click.UsageError("--source-version requires CodeMeta input.")
     if (
         provenance_output is not None
         and source is not MetadataFormat.COLLECTED_SOFTWARE_METADATA
@@ -148,7 +168,16 @@ def convert_command(
                 MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collection
             )
         else:
-            result = convert_metadata(source, target, input_data)
+            result = convert_metadata(
+                source,
+                target,
+                input_data,
+                source_version=(
+                    CodeMetaVersion(source_version)
+                    if source_version is not None
+                    else None
+                ),
+            )
         for issue in result.issues:
             click.echo(f"{issue.path}: {issue.message}", err=True)
         output_data = (
@@ -208,7 +237,10 @@ def _write_collected_output(
     type=click.Choice(TARGET_FORMATS),
     required=True,
 )
-@click.option("--version", help="Exact schema version. Required for DataCite XML.")
+@click.option(
+    "--version",
+    help="Exact schema version. CodeMeta defaults to 3.0. Required for DataCite XML.",
+)
 @click.option("-v", "--verbose", is_flag=True, default=False)
 @click.option(
     "--schema",
@@ -258,12 +290,13 @@ def validate(
     """Validate one or more metadata files."""
     if not input_files and not roots:
         raise click.UsageError("Provide an input file or --discover ROOT.")
+    fmt = TARGET_FORMATS[format_name]
     try:
-        target = _parse_target(TARGET_FORMATS[format_name], version)
+        target = _parse_target(fmt, version)
     except ConversionError as exc:
         raise click.UsageError(str(exc)) from exc
     xml_version = target.version if isinstance(target, DataCiteXml) else None
-    if roots and not isinstance(target, CodeMetaJson):
+    if roots and fmt is not MetadataFormat.CODEMETA:
         raise click.UsageError("--discover requires --format codemeta.")
     if excludes and not roots:
         raise click.UsageError("--exclude requires --discover.")
@@ -271,7 +304,7 @@ def validate(
     profile_name = None
     validator = None
     if schema_path is not None:
-        if not isinstance(target, CodeMetaJson):
+        if fmt is not MetadataFormat.CODEMETA:
             raise click.UsageError("--schema requires --format codemeta.")
         try:
             profile_name, validator = load_profile(schema_path)
@@ -313,7 +346,7 @@ def validate(
         elif profile_name is not None:
             checks = f"profile {profile_name!r}"
             if check_input_model:
-                checks += " and the Codemeticulous 3.0 input model"
+                checks += f" and the Codemeticulous {target.version.value} input model"
             click.echo(f"{input_file} passed {checks}.")
         elif version is not None:
             click.echo(f"{input_file} is valid {format_name} {version} metadata.")

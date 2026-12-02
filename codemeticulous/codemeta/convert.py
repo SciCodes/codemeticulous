@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from pydantic import AnyUrl, BaseModel, TypeAdapter, ValidationError
 from pydantic_codemeta import (
@@ -15,7 +15,7 @@ from pydantic_codemeta import (
     SoftwareSourceCode,
 )
 
-from codemeticulous.codemeta.models import CodeMetaV3
+from codemeticulous.codemeta.models import CODEMETA_V4_CONTEXT, CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
 from codemeticulous.identifiers import doi_comparison_key, normalize_doi
 from codemeticulous.licenses import parse_license_expression
@@ -128,7 +128,7 @@ def _source_identifiers(
 
 
 def _metadata_identifiers(
-    data: CodeMetaV3, issues: list[ConversionIssue]
+    data: CodeMetaV3 | CodeMetaV4, issues: list[ConversionIssue]
 ) -> list[Identifier]:
     identifiers = _source_identifiers(data.identifier, "identifier", issues)
     if not data.id:
@@ -373,7 +373,7 @@ def _related(
     )
 
 
-_LICENSE_URL = TypeAdapter(AnyUrl)
+_URL = TypeAdapter(AnyUrl)
 _LICENSE_DOCUMENT_FIELDS = {
     "@context",
     "@type",
@@ -422,7 +422,7 @@ def _license_from_text(value: str, path: str, issues: list[ConversionIssue]) -> 
             return License(identifier=identifiers[0])
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*:\S+", value):
         try:
-            _LICENSE_URL.validate_python(value)
+            _URL.validate_python(value)
         except ValidationError:
             issues.append(_issue(path, "invalid license URL retained as text"))
         else:
@@ -492,7 +492,7 @@ def _licenses(
 
 
 def codemeta_to_software_metadata(
-    data: CodeMetaV3,
+    data: CodeMetaV3 | CodeMetaV4,
 ) -> ConversionResult[SoftwareMetadata]:
     issues: list[ConversionIssue] = []
     if data.id:
@@ -508,12 +508,31 @@ def codemeta_to_software_metadata(
     contributor_agents, contributor_contributions = _actor_values(
         data.contributor, "contributor", issues
     )
+    v4 = isinstance(data, CodeMetaV4)
     relations = []
     for field, relation in RELATIONS.items():
-        relations.extend(
-            _related(item, relation, f"{field}[{index}]", issues)
-            for index, item in enumerate(_items(_field_value(data, field)))
-        )
+        for index, item in enumerate(_items(_field_value(data, field))):
+            path = f"{field}[{index}]"
+            if v4 and field == "citation" and isinstance(item, str):
+                try:
+                    _URL.validate_python(item)
+                except ValidationError:
+                    if (doi := normalize_doi(item)) is not None:
+                        relations.append(
+                            RelatedResource(
+                                relation=relation,
+                                identifier=Identifier(value=doi, scheme="DOI"),
+                            )
+                        )
+                    else:
+                        issues.append(
+                            _issue(
+                                path,
+                                "omitted free-text citation with no canonical mapping",
+                            )
+                        )
+                    continue
+            relations.append(_related(item, relation, path, issues))
 
     category = data.application_category
     if isinstance(category, list):
@@ -535,6 +554,7 @@ def codemeta_to_software_metadata(
             )
 
     licenses, relationship, statement = _licenses(data.license, issues)
+    formats = data.encoding_format if isinstance(data, CodeMetaV4) else data.file_format
 
     metadata = SoftwareMetadata(
         title=data.name,
@@ -562,12 +582,15 @@ def codemeta_to_software_metadata(
             getattr(item, "name", str(item))
             for item in _items(data.programming_language)
         ],
-        formats=[str(item) for item in _items(data.file_format)],
+        formats=[str(item) for item in _items(formats)],
         sizes=[str(item) for item in _items(data.file_size)],
         release_notes=[str(item) for item in _items(data.release_notes)],
         relations=relations,
     )
-    for field in UNSUPPORTED_SOURCE_FIELDS:
+    unsupported_fields = UNSUPPORTED_SOURCE_FIELDS
+    if v4:
+        unsupported_fields += ("fileFormat",)
+    for field in unsupported_fields:
         if _field_value(data, field) is not None:
             issues.append(
                 _issue(field, "omitted CodeMeta field with no canonical mapping")
@@ -698,9 +721,26 @@ def _provider_related(
 def software_metadata_to_codemeta(
     data: SoftwareMetadata,
 ) -> ConversionResult[CodeMetaV3]:
+    return _software_metadata_to_codemeta(data, CodeMetaV3)
+
+
+def software_metadata_to_codemeta_v4(
+    data: SoftwareMetadata,
+) -> ConversionResult[CodeMetaV4]:
+    return _software_metadata_to_codemeta(data, CodeMetaV4)
+
+
+_CodeMetaModel = TypeVar("_CodeMetaModel", CodeMetaV3, CodeMetaV4)
+
+
+def _software_metadata_to_codemeta(
+    data: SoftwareMetadata, model: type[_CodeMetaModel]
+) -> ConversionResult[_CodeMetaModel]:
     issues: list[ConversionIssue] = []
+    v4 = model is CodeMetaV4
+    format_field = "encodingFormat" if v4 else "fileFormat"
     payload: dict[str, Any] = {
-        "@context": "https://w3id.org/codemeta/3.0",
+        "@context": CODEMETA_V4_CONTEXT if v4 else "https://w3id.org/codemeta/3.0",
         "@type": "SoftwareSourceCode",
         "name": data.title,
         "description": data.description,
@@ -714,7 +754,7 @@ def software_metadata_to_codemeta(
         "downloadUrl": data.download_url,
         "keywords": data.keywords,
         "programmingLanguage": data.programming_languages,
-        "fileFormat": data.formats,
+        format_field: data.formats,
         "fileSize": data.sizes[0] if data.sizes else None,
         "releaseNotes": data.release_notes,
     }
@@ -830,9 +870,9 @@ def software_metadata_to_codemeta(
         payload.pop("fileSize", None)
     payload = {key: value for key, value in payload.items() if value is not None}
     try:
-        result = CodeMetaV3.model_validate(payload)
+        result = model.model_validate(payload)
     except ValidationError as exc:
-        raise ConversionError(f"Unable to construct CodeMetaV3: {exc}") from exc
+        raise ConversionError(f"Unable to construct {model.__name__}: {exc}") from exc
     return ConversionResult(value=result, issues=tuple(issues))
 
 

@@ -60,6 +60,7 @@ def main() -> None:
                     "@id": "https://doi.org/10.1234/example",
                     "name": "Example",
                     "description": "A release smoke test.",
+                    "fileFormat": "application/zip",
                     "datePublished": "2024-01-01",
                     "publisher": {"@type": "Organization", "name": "Example Archive"},
                     "author": {
@@ -103,6 +104,7 @@ def main() -> None:
             raise RuntimeError(f"Unexpected validation summary: {summary}")
 
         for format_name, output, version_options in (
+            ("codemeta.json", "codemeta-4.0.json", ("--version", "4.0")),
             ("cff", "CITATION.cff", ()),
             ("datacite.xml", "datacite-4.5.xml", ("--version", "4.5")),
             ("datacite.xml", "datacite-4.6.xml", ("--version", "4.6")),
@@ -129,6 +131,32 @@ def main() -> None:
                 cwd=root,
                 check=True,
             )
+        converted = subprocess.run(
+            [
+                cli,
+                "convert",
+                "--from",
+                "codemeta",
+                "--source-version",
+                "4.0",
+                "--to",
+                "codemeta",
+                "codemeta-4.0.json",
+            ],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        v4 = json.loads((root / "codemeta-4.0.json").read_text(encoding="utf-8"))
+        v3 = json.loads(converted.stdout)
+        if (
+            v4.get("@context") != "https://w3id.org/codemeta/4.0"
+            or v4.get("encodingFormat") != ["application/zip"]
+            or v3.get("@context") != "https://w3id.org/codemeta/3.0"
+            or v3.get("fileFormat") != ["application/zip"]
+        ):
+            raise RuntimeError("CodeMeta version or file format did not round-trip")
         if args.check_skill:
             check_skill_installation(cli, root)
     print(f"Installed Codemeticulous {installed} passed the CLI smoke test.")

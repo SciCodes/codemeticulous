@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - Export and validate DataCite XML 4.7 with bundled offline schemas.
+- Import, export, and validate CodeMeta 4.0 with explicit version selection.
+  Existing CLI calls continue to default to CodeMeta 3.0.
 
 ## [0.1.0]
 
