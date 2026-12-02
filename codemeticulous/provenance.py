@@ -300,6 +300,9 @@ def _matches_evidence(
 
 
 def _leaf_paths(value: Any, prefix: str = "") -> set[str]:
+    # Raw source keys can contain punctuation reserved by canonical field paths.
+    if prefix == "unmapped_properties":
+        return {prefix}
     if isinstance(value, Mapping):
         paths: set[str] = set()
         for key, item in value.items():

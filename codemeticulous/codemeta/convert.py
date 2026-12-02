@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any, Literal, TypeVar
 
-from pydantic import AnyUrl, BaseModel, TypeAdapter, ValidationError
+from pydantic import AnyUrl, BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic_codemeta import (
+    ComputerLanguage,
     CreativeWork,
     Organization,
     Person,
@@ -14,6 +16,7 @@ from pydantic_codemeta import (
     ScholarlyArticle,
     SoftwareSourceCode,
 )
+from pydantic_core import to_jsonable_python
 
 from codemeticulous.codemeta.models import CODEMETA_V4_CONTEXT, CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
@@ -47,14 +50,12 @@ UNSUPPORTED_SOURCE_FIELDS = (
     "supportingData",
     "maintainer",
     "contIntegration",
-    "continuousIntegration",
     "developmentStatus",
     "embargoDate",
     "embargoEndDate",
     "funding",
     "hasSourceCode",
     "isSourceCodeOf",
-    "issueTracker",
     "readme",
     "referencePublication",
     "review",
@@ -374,6 +375,12 @@ def _related(
 
 
 _URL = TypeAdapter(AnyUrl)
+_PROGRAMMING_LANGUAGE = TypeAdapter(
+    ComputerLanguage | str | list[ComputerLanguage | str]
+)
+_UNMAPPED_PROPERTIES = TypeAdapter(
+    dict[str, JsonValue], config=SoftwareMetadata.model_config
+)
 _LICENSE_DOCUMENT_FIELDS = {
     "@context",
     "@type",
@@ -493,6 +500,8 @@ def _licenses(
 
 def codemeta_to_software_metadata(
     data: CodeMetaV3 | CodeMetaV4,
+    *,
+    source_properties: Mapping[str, object] | None = None,
 ) -> ConversionResult[SoftwareMetadata]:
     issues: list[ConversionIssue] = []
     if data.id:
@@ -555,6 +564,17 @@ def codemeta_to_software_metadata(
 
     licenses, relationship, statement = _licenses(data.license, issues)
     formats = data.encoding_format if isinstance(data, CodeMetaV4) else data.file_format
+    languages = _items(data.programming_language)
+    for index, language in enumerate(languages):
+        if isinstance(language, ComputerLanguage) and (
+            language.name is None or language.model_fields_set - {"type", "name"}
+        ):
+            issues.append(
+                _issue(
+                    f"programmingLanguage[{index}]",
+                    "retained structured language details in unmapped_properties",
+                )
+            )
 
     metadata = SoftwareMetadata(
         title=data.name,
@@ -573,15 +593,14 @@ def codemeta_to_software_metadata(
         url=_source_url(data.url, "url", issues),
         repository_code=data.code_repository,
         download_url=_source_url(data.download_url, "downloadUrl", issues),
+        issue_tracker=data.issue_tracker,
+        continuous_integration=data.continuous_integration,
         identifiers=_metadata_identifiers(data, issues),
         keywords=[str(item) for item in _items(data.keywords)],
         licenses=licenses,
         license_relationship=relationship,
         license_statement=statement,
-        programming_languages=[
-            getattr(item, "name", str(item))
-            for item in _items(data.programming_language)
-        ],
+        programming_languages=_language_names(data.programming_language),
         formats=[str(item) for item in _items(formats)],
         sizes=[str(item) for item in _items(data.file_size)],
         release_notes=[str(item) for item in _items(data.release_notes)],
@@ -593,12 +612,38 @@ def codemeta_to_software_metadata(
     for field in unsupported_fields:
         if _field_value(data, field) is not None:
             issues.append(
-                _issue(field, "omitted CodeMeta field with no canonical mapping")
+                _issue(field, "retained CodeMeta field in unmapped_properties")
             )
     for field in sorted(data.model_extra or {}):
         if data.model_extra[field] is not None:
-            issues.append(_issue(field, "omitted unknown CodeMeta field"))
+            issues.append(
+                _issue(field, "retained unknown CodeMeta field in unmapped_properties")
+            )
+    originals = (
+        to_jsonable_python(dict(source_properties), by_alias=True)
+        if source_properties is not None
+        else data.model_dump(
+            mode="json", by_alias=True, exclude_unset=True, serialize_as_any=True
+        )
+    )
+    represented = to_jsonable_python(_codemeta_base_properties(metadata, v4=v4))
+    metadata.unmapped_properties = _UNMAPPED_PROPERTIES.validate_python(
+        {
+            name: value
+            for name, value in originals.items()
+            if value in (None, [], {})
+            or name not in represented
+            or value != represented[name]
+        }
+    )
     return ConversionResult(value=metadata, issues=tuple(issues))
+
+
+def _language_names(
+    value: ComputerLanguage | str | list[ComputerLanguage | str] | None,
+) -> list[str]:
+    names = [item if isinstance(item, str) else item.name for item in _items(value)]
+    return [name for name in names if name is not None]
 
 
 def _provider_agent(
@@ -733,15 +778,9 @@ def software_metadata_to_codemeta_v4(
 _CodeMetaModel = TypeVar("_CodeMetaModel", CodeMetaV3, CodeMetaV4)
 
 
-def _software_metadata_to_codemeta(
-    data: SoftwareMetadata, model: type[_CodeMetaModel]
-) -> ConversionResult[_CodeMetaModel]:
-    issues: list[ConversionIssue] = []
-    v4 = model is CodeMetaV4
+def _codemeta_base_properties(data: SoftwareMetadata, *, v4: bool) -> dict[str, Any]:
     format_field = "encodingFormat" if v4 else "fileFormat"
-    payload: dict[str, Any] = {
-        "@context": CODEMETA_V4_CONTEXT if v4 else "https://w3id.org/codemeta/3.0",
-        "@type": "SoftwareSourceCode",
+    return {
         "name": data.title,
         "description": data.description,
         "version": data.version,
@@ -752,12 +791,47 @@ def _software_metadata_to_codemeta(
         "url": data.url,
         "codeRepository": data.repository_code,
         "downloadUrl": data.download_url,
+        "issueTracker": data.issue_tracker,
+        "continuousIntegration": data.continuous_integration,
         "keywords": data.keywords,
         "programmingLanguage": data.programming_languages,
         format_field: data.formats,
         "fileSize": data.sizes[0] if data.sizes else None,
         "releaseNotes": data.release_notes,
     }
+
+
+def _software_metadata_to_codemeta(
+    data: SoftwareMetadata, model: type[_CodeMetaModel]
+) -> ConversionResult[_CodeMetaModel]:
+    issues: list[ConversionIssue] = []
+    v4 = model is CodeMetaV4
+    payload = {
+        "@context": CODEMETA_V4_CONTEXT if v4 else "https://w3id.org/codemeta/3.0",
+        "@type": "SoftwareSourceCode",
+        **_codemeta_base_properties(data, v4=v4),
+    }
+    original_languages = data.unmapped_properties.get("programmingLanguage")
+    if original_languages is not None:
+        try:
+            parsed_languages = _PROGRAMMING_LANGUAGE.validate_python(original_languages)
+        except ValidationError:
+            issues.append(
+                _issue(
+                    "programmingLanguage",
+                    "omitted retained language details incompatible with CodeMeta",
+                )
+            )
+        else:
+            if _language_names(parsed_languages) == data.programming_languages:
+                payload["programmingLanguage"] = original_languages
+            else:
+                issues.append(
+                    _issue(
+                        "programmingLanguage",
+                        "kept original language details in unmapped_properties because the canonical language names changed",
+                    )
+                )
     if data.publication_year:
         if data.date_released and _year(data.date_released) != data.publication_year:
             issues.append(
@@ -865,6 +939,18 @@ def _software_metadata_to_codemeta(
 
     for field, values in relation_values.items():
         payload[field] = values[0] if len(values) == 1 else values
+
+    unmapped = (
+        data.unmapped_properties.keys()
+        - payload.keys()
+        - RELATIONS.keys()
+        - {"@id", "fileFormat", "encodingFormat"}
+    )
+    for name in sorted(unmapped):
+        if data.unmapped_properties[name] is not None:
+            issues.append(
+                _issue(name, "omitted CodeMeta field retained in unmapped_properties")
+            )
 
     if not data.sizes:
         payload.pop("fileSize", None)

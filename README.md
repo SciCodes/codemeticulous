@@ -255,6 +255,18 @@ provenance = collected.with_transformations(*result.transformations)
 The collection contract requires supporting evidence for every populated
 `SoftwareMetadata` field and preserves retrieved, inferred, ambiguous,
 conflicting, and missing classifications separately from target serialization.
+Use `issue_tracker` and `continuous_integration` for development links. Each
+accepts one URL string or a list of URL strings, and both CodeMeta versions
+can export them.
+
+Use the `unmapped_properties` dictionary for source properties without a
+typed field and for original values that normalization would simplify. The
+dictionary keeps source keys and nested JSON values. For example, it can
+retain a programming-language object with a URL alongside the canonical
+list of language names. Supply evidence for `unmapped_properties` as a
+whole. Target adapters select which values they can express and leave the
+remaining source values in the canonical record.
+
 Keep all agreeing sources in `evidence`. Only a resolved disagreement requires
 `selected_evidence` and an `authority_rule`.
 Passing the complete contract as `collected-software-metadata` validates that

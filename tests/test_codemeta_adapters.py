@@ -293,7 +293,7 @@ def test_loss_issues_are_indexed_and_ordered() -> None:
         ("author[0]", "mapped untyped agent string to an agent with unknown kind"),
         ("url[1]", "kept only the first URL"),
         ("downloadUrl[1]", "kept only the first URL"),
-        ("futureField", "omitted unknown CodeMeta field"),
+        ("futureField", "retained unknown CodeMeta field in unmapped_properties"),
     ]
 
 

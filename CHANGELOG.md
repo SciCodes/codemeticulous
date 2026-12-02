@@ -9,6 +9,9 @@
   and report the installed application version with `codemeticulous --version`.
 - Infer CLI input formats from conventional filenames and select CodeMeta for
   recursive discovery. Explicit input format flags take precedence.
+- Preserve issue tracker and CI links in `SoftwareMetadata` and CodeMeta
+  exports. Keep unmatched and partially mapped source values in
+  `unmapped_properties`.
 
 ## [0.1.0]
 

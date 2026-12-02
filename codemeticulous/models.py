@@ -4,7 +4,7 @@ from datetime import date
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 _EMAIL = re.compile(
     r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@" r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$"
@@ -65,6 +65,8 @@ class RelatedResource(_CanonicalModel):
 
 
 class SoftwareMetadata(_CanonicalModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     title: str
     description: str | None = None
     publisher: Agent | None = None
@@ -79,6 +81,8 @@ class SoftwareMetadata(_CanonicalModel):
     repository_code: str | None = None
     repository_artifact: str | None = None
     download_url: str | None = None
+    issue_tracker: str | list[str] | None = None
+    continuous_integration: str | list[str] | None = None
     publication_year: int | None = None
     creators: list[Agent] = Field(default_factory=list)
     contributors: list[Contribution] = Field(default_factory=list)
@@ -98,6 +102,10 @@ class SoftwareMetadata(_CanonicalModel):
     sizes: list[str] = Field(default_factory=list)
     release_notes: list[str] = Field(default_factory=list)
     relations: list[RelatedResource] = Field(default_factory=list)
+    unmapped_properties: dict[str, JsonValue] = Field(
+        default_factory=dict,
+        description="Original source properties and details not fully represented by the typed fields.",
+    )
 
 
 __all__ = [

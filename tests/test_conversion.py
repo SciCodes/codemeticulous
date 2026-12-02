@@ -4,12 +4,15 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 from pydantic_codemeta import CodeMetaV3
 
 from codemeticulous import convert as public_convert
 from codemeticulous import (
     Cff,
     CodeMetaJson,
+    CodeMetaJsonV4,
+    CodeMetaVersion,
     DataCiteJson,
     DataCiteVersion,
     DataCiteXml,
@@ -282,6 +285,79 @@ def test_bare_spdx_license_survives_codemeta_conversion() -> None:
 
     result = convert(MetadataFormat.CODEMETA, DataCiteJson(), source)
     assert result.value.rightsList[0].rightsIdentifier == "MIT"
+
+
+@pytest.mark.parametrize("source_version", list(CodeMetaVersion))
+def test_canonical_metadata_retains_development_links_and_unmapped_source_values(
+    source_version: CodeMetaVersion,
+) -> None:
+    language = {
+        "@type": "ComputerLanguage",
+        "name": "Python",
+        "url": "https://www.python.org/",
+    }
+    source = {
+        **CODEMETA,
+        "@context": f"https://w3id.org/codemeta/{source_version.value}",
+        "issueTracker": "https://example.org/issues",
+        "continuousIntegration": [
+            "https://example.org/ci",
+            "https://example.org/checks",
+        ],
+        "programmingLanguage": [language, {"@id": "https://example.org/language"}],
+        "readme": "https://example.org/readme",
+        "vendor:custom.property": {"raw": [False, 0, None, {}]},
+        "url": ["https://example.org/tool", "https://example.org/alternate"],
+        "additionalNull": None,
+    }
+    canonical = convert(
+        MetadataFormat.CODEMETA,
+        SoftwareMetadataJson(),
+        source,
+        source_version=source_version,
+    ).value
+    persisted = SoftwareMetadata.model_validate_json(canonical.model_dump_json())
+
+    assert persisted.issue_tracker == source["issueTracker"]
+    assert persisted.continuous_integration == source["continuousIntegration"]
+    assert persisted.programming_languages == ["Python"]
+    for key in (
+        "programmingLanguage",
+        "readme",
+        "vendor:custom.property",
+        "url",
+        "additionalNull",
+    ):
+        assert persisted.unmapped_properties[key] == source[key]
+    assert "issueTracker" not in persisted.unmapped_properties
+    assert "continuousIntegration" not in persisted.unmapped_properties
+
+    for target in (CodeMetaJson(), CodeMetaJsonV4()):
+        output = convert(MetadataFormat.SOFTWARE_METADATA, target, persisted).value
+        payload = output.to_jsonld()
+        assert payload["issueTracker"] == source["issueTracker"]
+        assert payload["continuousIntegration"] == source["continuousIntegration"]
+        assert payload["programmingLanguage"][0] == language
+        assert (
+            payload["programmingLanguage"][1]["@id"] == "https://example.org/language"
+        )
+
+    persisted.programming_languages = ["Julia"]
+    edited = convert(MetadataFormat.SOFTWARE_METADATA, CodeMetaJsonV4(), persisted)
+    assert edited.value.to_jsonld()["programmingLanguage"] == ["Julia"]
+    assert any(
+        issue.path == "programmingLanguage"
+        and "canonical language names changed" in issue.message
+        for issue in edited.issues
+    )
+
+
+def test_codemeta_adapter_rejects_non_finite_retained_values() -> None:
+    with pytest.raises(ValidationError, match="finite number"):
+        codemeta_to_software_metadata(
+            RegisteredCodeMetaV3(name="Tool"),
+            source_properties={"vendor:extra": [float("nan")]},
+        )
 
 
 def test_transformation_records_preserve_inbound_and_outbound_inputs() -> None:
@@ -736,6 +812,7 @@ def test_convert_aggregates_input_and_output_issues() -> None:
     assert result.value.publicationYear == "2024"
     assert [issue.path for issue in result.issues] == [
         "author[0]",
+        "unmapped_properties",
         "download_url",
         "creators[0].kind",
     ]

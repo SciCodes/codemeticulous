@@ -52,6 +52,8 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        issue_tracker = "https://example.org/tool/issues"
+        ci = ["https://example.org/tool/ci", "https://example.org/tool/checks"]
         cli_version = subprocess.check_output([cli, "--version"], cwd=root, text=True)
         if cli_version.strip() != f"codemeticulous, version {installed}":
             raise RuntimeError(f"Unexpected CLI version output: {cli_version!r}")
@@ -64,6 +66,8 @@ def main() -> None:
                     "name": "Example",
                     "description": "A release smoke test.",
                     "fileFormat": "application/zip",
+                    "issueTracker": issue_tracker,
+                    "continuousIntegration": ci,
                     "datePublished": "2024-01-01",
                     "publisher": {"@type": "Organization", "name": "Example Archive"},
                     "author": {
@@ -157,6 +161,12 @@ def main() -> None:
             or v3.get("fileFormat") != ["application/zip"]
         ):
             raise RuntimeError("CodeMeta version or file format did not round-trip")
+        for record in (v4, v3):
+            if (
+                record.get("issueTracker") != issue_tracker
+                or record.get("continuousIntegration") != ci
+            ):
+                raise RuntimeError("CodeMeta development links did not round-trip")
         if args.check_skill:
             check_skill_installation(cli, root)
     print(f"Installed Codemeticulous {installed} passed the CLI smoke test.")

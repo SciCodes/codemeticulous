@@ -41,13 +41,16 @@ def _canonicalize(
                 source_version is None and isinstance(source_data, CodeMetaV4)
             ):
                 model = CodeMetaV4
-            if isinstance(source_data, Mapping):
-                source_data = model.model_validate(dict(source_data))
+            submitted = dict(source_data) if isinstance(source_data, Mapping) else None
+            if submitted is not None:
+                source_data = model.model_validate(submitted)
             if not isinstance(source_data, model):
                 raise ConversionError(
                     f"codemeta source data must be a mapping or {model.__name__}"
                 )
-            return codemeta_to_software_metadata(source_data)
+            return codemeta_to_software_metadata(
+                source_data, source_properties=submitted
+            )
         except ValidationError as exc:
             raise ConversionError(f"Invalid codemeta source: {exc}") from exc
 

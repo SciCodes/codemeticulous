@@ -354,6 +354,9 @@ def _convert(value: SoftwareMetadata) -> ConversionResult[CitationFileFormat]:
         ("formats", value.formats),
         ("sizes", value.sizes),
         ("release_notes", value.release_notes),
+        ("issue_tracker", value.issue_tracker),
+        ("continuous_integration", value.continuous_integration),
+        ("unmapped_properties", value.unmapped_properties),
     )
     for path, item in unsupported:
         if item:
