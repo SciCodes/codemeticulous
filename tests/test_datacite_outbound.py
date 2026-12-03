@@ -295,6 +295,41 @@ def test_additional_doi_download_and_empty_license_report_loss() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "orcid_id, ror_id",
+    [
+        (
+            Identifier(value="0000-0002-1825-0097", scheme="orcid"),
+            Identifier(value="03efmqc40", scheme="ror"),
+        ),
+        (
+            Identifier(value="https://orcid.org/0000-0002-1825-0097"),
+            Identifier(value="https://ror.org/03efmqc40"),
+        ),
+    ],
+)
+def test_datacite_normalizes_registry_identifiers(orcid_id, ror_id):
+    agent = person()
+    agent.identifiers = [orcid_id]
+    agent.affiliations = [Affiliation(name="ASU", identifier=ror_id)]
+    metadata = SoftwareMetadata(
+        title="Tool",
+        creators=[agent],
+        publisher=Agent(kind="organization", name="Press"),
+        publication_year=2026,
+    )
+    creator = software_metadata_to_datacite(metadata).value.creators[0]
+    assert (
+        creator.nameIdentifiers[0].nameIdentifier,
+        creator.nameIdentifiers[0].nameIdentifierScheme,
+    ) == ("https://orcid.org/0000-0002-1825-0097", "ORCID")
+    affiliation = creator.affiliation[0]
+    assert (
+        affiliation.affiliationIdentifier,
+        affiliation.affiliationIdentifierScheme,
+    ) == ("https://ror.org/03efmqc40", "ROR")
+
+
 def test_affiliation_without_scheme_is_omitted_with_issue() -> None:
     result = software_metadata_to_datacite(
         SoftwareMetadata(

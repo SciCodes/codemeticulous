@@ -169,6 +169,13 @@ Versions 4.5, 4.6, and 4.7 are supported. A landing-page URL appears as `url`
 in DataCite JSON and as a URL alternate identifier in XML. DataCite XML
 validation rejects `DOCTYPE` declarations.
 
+DataCite exports use canonical HTTPS URLs for recognized ORCID and ROR
+identifiers. A registry URL identifies its scheme. Supply `ORCID` or `ROR`
+as the scheme when using a bare ID. A CodeMeta affiliation can provide its
+ROR URL as the organization's `@id`. If that conflicts with an explicit
+`identifier`, the converter keeps the explicit identifier and reports the
+omitted `@id` at the affiliation's field path.
+
 ## Keep an audit record with a DOI deposit
 
 If your collection workflow produced a `CollectedSoftwareMetadata` JSON file,

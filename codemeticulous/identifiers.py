@@ -29,6 +29,27 @@ def orcid_url(value: str, scheme: str | None) -> str | None:
     return f"https://orcid.org/{number}"
 
 
+def ror_url(value: str, scheme: str | None) -> str | None:
+    """Return the canonical URL for a checksum-valid ROR identifier."""
+    label = (scheme or "").strip().lower()
+    if label not in ("", "ror"):
+        return None
+    match = re.fullmatch(
+        r"(https?://ror\.org/)?(0[0-9a-hjkmnp-tv-z]{6})([0-9]{2})",
+        value.strip(),
+        re.IGNORECASE | re.ASCII,
+    )
+    if not match or (not label and not match[1]):
+        return None
+    prefix = match[2].lower()
+    number = 0
+    for character in prefix:
+        number = number * 32 + "0123456789abcdefghjkmnpqrstvwxyz".index(character)
+    if 98 - (number * 100 % 97) != int(match[3]):
+        return None
+    return f"https://ror.org/{prefix}{match[3]}"
+
+
 def normalize_doi(value: str) -> str | None:
     """Return a bare DOI for supported DOI spellings, or None if invalid."""
     candidate = value.strip()
@@ -51,4 +72,4 @@ def doi_comparison_key(normalized_doi: str) -> str:
     return normalized_doi.translate(_DOI_CASE_TRANSLATION)
 
 
-__all__ = ["doi_comparison_key", "normalize_doi", "orcid_url"]
+__all__ = ["doi_comparison_key", "normalize_doi", "orcid_url", "ror_url"]

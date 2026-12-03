@@ -942,6 +942,34 @@ def test_cli_validates_datacite_47_resource_type_by_version(
         assert "Poster" in result.stderr
 
 
+def test_release_record_datacite_creator_names_and_affiliations():
+    path = Path(__file__).resolve().parents[1] / "codemeta.json"
+    target = DataCiteJson()
+    record = json.loads(path.read_text())
+    result = convert(
+        MetadataFormat.CODEMETA, target, record, source_version=CodeMetaVersion.V4_0
+    )
+    cli_result = CliRunner().invoke(
+        cli, ["convert", "--to", "datacite.json", "--source-version", "4.0", str(path)]
+    )
+    assert cli_result.exit_code == 0, cli_result.stderr
+    for document in (serialize(result.value, target), cli_result.stdout):
+        creators = json.loads(document)["creators"]
+        assert [creator["name"] for creator in creators] == [
+            "Foster, Scott",
+            "Tran, Kelly",
+            "Lee, Allen",
+        ]
+        for creator in creators:
+            assert creator["affiliation"] == [
+                {
+                    "name": "Arizona State University",
+                    "affiliationIdentifier": "https://ror.org/03efmqc40",
+                    "affiliationIdentifierScheme": "ROR",
+                }
+            ]
+
+
 def test_datacite_export_rejects_duplicate_keywords_before_writing(tmp_path):
     source = json.loads(
         (Path(__file__).resolve().parents[1] / "codemeta.json").read_text()

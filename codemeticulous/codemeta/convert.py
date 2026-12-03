@@ -27,7 +27,12 @@ from codemeticulous.codemeta.models import (
     CodeMetaV4,
 )
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
-from codemeticulous.identifiers import doi_comparison_key, normalize_doi, orcid_url
+from codemeticulous.identifiers import (
+    doi_comparison_key,
+    normalize_doi,
+    orcid_url,
+    ror_url,
+)
 from codemeticulous.licenses import parse_license_expression
 from codemeticulous.models import (
     Agent,
@@ -180,6 +185,33 @@ def _source_identifier(
     return identifier
 
 
+def _affiliation_identifier(
+    affiliation: Organization, path: str, issues: list[ConversionIssue]
+) -> Identifier | None:
+    explicit = _source_identifier(affiliation.identifier, f"{path}.identifier", issues)
+    if not affiliation.id:
+        return explicit
+    node_url = ror_url(affiliation.id, None)
+    if node_url and explicit is None:
+        return Identifier(scheme="ROR", value=node_url)
+    if explicit and (
+        (not node_url and affiliation.id == explicit.value)
+        or (node_url and node_url == ror_url(explicit.value, explicit.scheme))
+    ):
+        return explicit
+    issues.append(
+        _issue(
+            f"{path}.@id",
+            (
+                "omitted affiliation node ID in favor of the explicit identifier"
+                if explicit
+                else "omitted affiliation node ID without a recognized ROR identifier"
+            ),
+        )
+    )
+    return explicit
+
+
 def _source_url(value: Any, path: str, issues: list[ConversionIssue]) -> str | None:
     values = _items(value)
     if not values:
@@ -304,9 +336,9 @@ def _agent(
             affiliations.append(
                 Affiliation(
                     name=affiliation.name or "",
-                    identifier=_source_identifier(
-                        affiliation.identifier,
-                        f"{path}.affiliation[{index}].identifier",
+                    identifier=_affiliation_identifier(
+                        affiliation,
+                        f"{path}.affiliation[{index}]",
                         issues,
                     ),
                 )

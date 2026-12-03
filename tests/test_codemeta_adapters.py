@@ -122,6 +122,53 @@ def test_codemeta_to_software_metadata_maps_semantic_values() -> None:
     assert any(issue.path == "futureField" for issue in result.issues)
 
 
+@pytest.mark.parametrize(
+    "node_id, explicit, expected, omitted",
+    [
+        (
+            "https://ror.org/03efmqc40",
+            None,
+            Identifier(scheme="ROR", value="https://ror.org/03efmqc40"),
+            False,
+        ),
+        (
+            "https://ror.org/03efmqc40",
+            "03efmqc40",
+            Identifier(scheme="ROR", value="03efmqc40"),
+            False,
+        ),
+        (
+            "https://ror.org/03efmqc40",
+            "02mhbdp94",
+            Identifier(scheme="ROR", value="02mhbdp94"),
+            True,
+        ),
+        ("https://ror.org/03efmqc41", None, None, True),
+        ("https://elsewhere.example/03efmqc40", None, None, True),
+    ],
+)
+def test_affiliation_node_identifier_preserved_or_reported(
+    node_id, explicit, expected, omitted
+):
+    affiliation = {"@type": "Organization", "@id": node_id, "name": "ASU"}
+    if explicit:
+        affiliation["identifier"] = {
+            "@type": "PropertyValue",
+            "propertyID": "ROR",
+            "value": explicit,
+        }
+    record = {
+        "name": "Tool",
+        "author": {"@type": "Person", "name": "Ada", "affiliation": affiliation},
+    }
+    result = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), record)
+    assert result.value.creators[0].affiliations[0].identifier == expected
+    assert (
+        any(issue.path == "author[0].affiliation[0].@id" for issue in result.issues)
+        == omitted
+    )
+
+
 def test_untyped_author_string_is_explicitly_preserved() -> None:
     source = CodeMetaV3(name="Tool", author="Unknown author")
 

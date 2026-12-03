@@ -30,10 +30,16 @@ from codemeticulous.datacite.models import (
     ResourceTypeGeneral,
 )
 from codemeticulous.datacite.schemas import datacite_json_validator
-from codemeticulous.identifiers import doi_comparison_key, normalize_doi
+from codemeticulous.identifiers import (
+    doi_comparison_key,
+    normalize_doi,
+    orcid_url,
+    ror_url,
+)
 from codemeticulous.models import (
     Agent,
     Contribution,
+    Identifier,
     Identifier,
     License,
     RelatedResource,
@@ -76,8 +82,15 @@ def _date(value: date | str | None, date_type: DateType) -> DateModel | None:
 def _agent_name_parts(
     agent: Agent, path: str, issues: list[ConversionIssue]
 ) -> dict[str, Any]:
+    name = agent.name
+    if not name.strip() and agent.kind == "person":
+        family = " ".join(agent.family_names).strip()
+        given = " ".join(agent.given_names).strip()
+        name = ", ".join(part for part in (family, given) if part)
+    if not name.strip():
+        raise ConversionError(f"DataCite requires a display name at {path}.name")
     kwargs: dict[str, Any] = {
-        "name": agent.name,
+        "name": name,
         "givenName": agent.given_names[0] if agent.given_names else None,
         "familyName": agent.family_names[0] if agent.family_names else None,
     }
@@ -103,11 +116,19 @@ def _agent_name_parts(
     return kwargs
 
 
+def _registry_identifier(identifier: Identifier) -> Identifier:
+    for scheme, normalize in (("ORCID", orcid_url), ("ROR", ror_url)):
+        if url := normalize(identifier.value, identifier.scheme):
+            return Identifier(value=url, scheme=scheme)
+    return identifier
+
+
 def _name_identifiers(
     agent: Agent, path: str, issues: list[ConversionIssue]
 ) -> list[NameIdentifier] | None:
     result = []
     for index, identifier in enumerate(agent.identifiers):
+        identifier = _registry_identifier(identifier)
         if not identifier.scheme:
             issues.append(
                 _issue(
@@ -116,12 +137,11 @@ def _name_identifiers(
                 )
             )
             continue
-        result.append(
-            NameIdentifier(
-                nameIdentifier=identifier.value,
-                nameIdentifierScheme=identifier.scheme,
-            )
+        item = NameIdentifier(
+            nameIdentifier=identifier.value, nameIdentifierScheme=identifier.scheme
         )
+        if item not in result:
+            result.append(item)
     return result or None
 
 
@@ -132,9 +152,10 @@ def _affiliations(
     for index, affiliation in enumerate(agent.affiliations):
         kwargs: dict[str, Any] = {"name": affiliation.name}
         if affiliation.identifier:
-            kwargs["affiliationIdentifier"] = affiliation.identifier.value
-            if affiliation.identifier.scheme:
-                kwargs["affiliationIdentifierScheme"] = affiliation.identifier.scheme
+            identifier = _registry_identifier(affiliation.identifier)
+            kwargs["affiliationIdentifier"] = identifier.value
+            if identifier.scheme:
+                kwargs["affiliationIdentifierScheme"] = identifier.scheme
             else:
                 issues.append(
                     _issue(
@@ -217,7 +238,7 @@ def _publisher(agent: Agent, path: str, issues: list[ConversionIssue]) -> Publis
                 )
             )
     if agent.identifiers:
-        first = agent.identifiers[0]
+        first = _registry_identifier(agent.identifiers[0])
         fields["publisherIdentifier"] = first.value
         fields["publisherIdentifierScheme"] = first.scheme
         for index in range(1, len(agent.identifiers)):
