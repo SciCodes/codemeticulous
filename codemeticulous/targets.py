@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, ClassVar, Generic, TypeVar
 
-import yaml
 from pydantic import BaseModel
 
 from codemeticulous.cff.convert import software_metadata_to_cff
@@ -93,10 +92,7 @@ class Cff(Target[CitationFileFormat]):
         return software_metadata_to_cff(value)
 
     def _serialize(self, value: CitationFileFormat) -> str:
-        return yaml.safe_dump(
-            value.model_dump(by_alias=True, exclude_none=True, mode="json"),
-            sort_keys=False,
-        )
+        return value.yaml()
 
 
 class _DataCiteTarget(Target[DataCite]):

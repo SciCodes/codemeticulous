@@ -90,11 +90,14 @@ codemeticulous convert --to cff --output build/CITATION.cff codemeta.json
 codemeticulous validate build/CITATION.cff
 ```
 
-CFF validation uses the bundled CFF 1.2.0 JSON Schema. Set
+Conversion checks the generated CFF against the bundled CFF 1.2.0 JSON Schema
+before writing it. For example, duplicate keywords fail validation. Set
 `license_relationship` to `OR` only when the source offers a choice for the
 whole work. CFF lists the alternatives when each has an identifier its schema
-supports. When software has cumulative, unclear, or component-specific
-terms, the converter omits the CFF license fields and reports a warning.
+supports. For distinct licenses with a cumulative or unknown relationship, the
+converter omits the CFF license fields and warns. For an explicit choice
+with additional written terms, it exports the alternatives and warns that
+the CFF omits those terms.
 The canonical record can retain all licenses and the written terms in
 `license_statement`.
 

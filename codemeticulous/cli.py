@@ -271,8 +271,8 @@ def convert_command(
             )
         for issue in result.issues:
             click.echo(f"{issue.path}: {issue.message}", err=True)
-        if version is None:
-            output_data = _dump_legacy(result.value)
+        if version is None and target_kind is not MetadataFormat.CFF:
+            output_data = result.value.model_dump_json(by_alias=True, exclude_none=True)
         else:
             output_data = serialize(result.value, target)
         sidecar_data = None
@@ -624,12 +624,6 @@ def _print_finding(
     click.echo(f"{indent}[{check}] {pointer}: {finding['message']}", err=True)
     for detail in finding.get("details", []):
         _print_finding(detail, profile_name, indent + "  ")
-
-
-def _dump_legacy(data: BaseModel) -> str:
-    if isinstance(data, CitationFileFormat):
-        return data.yaml()
-    return data.model_dump_json(by_alias=True, exclude_none=True)
 
 
 @cli.group(name="skill")

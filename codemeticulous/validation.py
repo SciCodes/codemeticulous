@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
 
 import yaml
 from jsonschema import (
-    Draft7Validator,
     Draft201909Validator,
     Draft202012Validator,
     FormatChecker,
@@ -19,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema
 
+from codemeticulous.cff.schema import cff_validator as cff_validator
 from codemeticulous.datacite.xml import validate_datacite_xml
 from codemeticulous.targets import Cff, DataCiteJson, DataCiteXml, ModelT, Target
 
@@ -168,16 +168,6 @@ def load_cff_document(document: str | bytes | Mapping[str, object]) -> object:
         # Mappings from safe_load may already contain Python dates, even in references.
         document = yaml.safe_dump(dict(document))
     return yaml.load(document, Loader=_CffLoader)
-
-
-@cache
-def cff_validator() -> Draft7Validator:
-    resource = files("codemeticulous.cff").joinpath("schemas", "1.2.0", "schema.json")
-    return Draft7Validator(
-        json.loads(resource.read_text(encoding="utf-8")),
-        format_checker=FormatChecker(formats=("date", "uri")),
-        registry=Registry(),
-    )
 
 
 @cache

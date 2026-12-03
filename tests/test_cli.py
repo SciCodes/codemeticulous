@@ -10,6 +10,7 @@ from click.testing import CliRunner
 import codemeticulous.skills as skills
 from codemeticulous import (
     Cff,
+    ConversionError,
     DataCiteJson,
     MetadataFormat,
     convert,
@@ -49,6 +50,50 @@ def test_cli_convert_prints_document_and_loss_diagnostics() -> None:
     assert json.loads(result.stdout)["title"] == "Tool"
     assert "author[0]:" in result.stderr
     assert "author[0]:" not in result.stdout
+
+
+def test_cff_conversion_rejects_schema_invalid_output(tmp_path: Path) -> None:
+    record = {
+        "name": "Tool",
+        "author": {"@type": "Person", "name": "Ada"},
+        "keywords": ["hydrology", "hydrology"],
+    }
+    with pytest.raises(ConversionError, match=r"keywords.*non-unique"):
+        convert(MetadataFormat.CODEMETA, Cff(), record)
+    source = tmp_path / "codemeta.json"
+    source.write_text(json.dumps(record), encoding="utf-8")
+    destination = tmp_path / "CITATION.cff"
+    result = CliRunner().invoke(
+        cli, ["convert", "--to", "cff", "-o", str(destination), str(source)]
+    )
+    assert result.exit_code == 1
+    assert "keywords" in result.stderr
+    assert not destination.exists()
+
+
+def test_default_and_versioned_cff_preserve_date_like_text(tmp_path: Path) -> None:
+    source = tmp_path / "codemeta.json"
+    source.write_text(
+        json.dumps(
+            {
+                "name": "20240101",
+                "version": "20240101",
+                "datePublished": "2024-01-02",
+                "author": {"@type": "Person", "name": "Ada"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    args = ["convert", "--to", "cff", str(source)]
+    runner = CliRunner()
+    default = runner.invoke(cli, args)
+    explicit = runner.invoke(cli, [*args, "--version", "1.2.0"])
+    assert default.exit_code == explicit.exit_code == 0
+    assert default.stdout == explicit.stdout
+    artifact = yaml.safe_load(default.stdout)
+    assert artifact["title"] == artifact["version"] == "20240101"
+    assert artifact["date-released"] == "2024-01-02"
+    validate_document(default.stdout, Cff())
 
 
 def test_cli_codemeta_aliases_share_the_same_default(tmp_path: Path) -> None:

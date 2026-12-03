@@ -6,8 +6,10 @@ from datetime import date
 import re
 from typing import Any
 
+from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import ValidationError
 
+from codemeticulous.cff.schema import cff_validator
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
 from codemeticulous.identifiers import normalize_doi
 from codemeticulous.licenses import parse_license_expression
@@ -435,10 +437,15 @@ def _convert(value: SoftwareMetadata) -> ConversionResult[CitationFileFormat]:
         "url": url,
         "references": references or None,
     }
+    result = CitationFileFormat(**payload)
     try:
-        result = CitationFileFormat(**payload)
-    except ValidationError as exc:
-        raise ConversionError(f"Unable to construct CitationFileFormat: {exc}") from exc
+        cff_validator().validate(
+            result.model_dump(mode="json", by_alias=True, exclude_none=True)
+        )
+    except SchemaValidationError as exc:
+        raise ConversionError(
+            f"Invalid CFF output at {exc.json_path}: {exc.message}"
+        ) from exc
     return ConversionResult(value=result, issues=tuple(issues))
 
 
