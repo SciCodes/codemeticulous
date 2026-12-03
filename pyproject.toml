@@ -57,6 +57,7 @@ exclude = ["tests*"]
 "codemeticulous.datacite.schemas" = [
     "NOTICE.md",
     "*/*.xsd",
+    "*/*.json",
     "*/include/*.xsd",
 ]
 "codemeticulous.skills" = [

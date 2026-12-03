@@ -8,7 +8,16 @@ import yaml
 from click.testing import CliRunner
 
 import codemeticulous.skills as skills
-from codemeticulous import Cff, validate_collection, validate_document, validate_file
+from codemeticulous import (
+    Cff,
+    DataCiteJson,
+    MetadataFormat,
+    convert,
+    serialize,
+    validate_collection,
+    validate_document,
+    validate_file,
+)
 from codemeticulous.cli import cli
 from codemeticulous.datacite.xml import DATACITE_NAMESPACE, XSI_NAMESPACE
 
@@ -885,6 +894,56 @@ def test_cli_validates_datacite_47_resource_type_by_version(
         assert result.exit_code == 1, result.output
         assert "resourceTypeGeneral" in result.stderr
         assert "Poster" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("invalid_field", "pointer", "keyword"),
+    [
+        ("schemaVersion", "", "required"),
+        ("titles", "/titles", "uniqueItems"),
+        ("version", "/version", "type"),
+    ],
+)
+def test_datacite_schema_checks_submitted_converter_output(
+    tmp_path, invalid_field, pointer, keyword
+):
+    target = DataCiteJson()
+    result = convert(
+        MetadataFormat.SOFTWARE_METADATA,
+        target,
+        {
+            "title": "Tool",
+            "creators": [{"kind": "person", "name": "Ada"}],
+            "publisher": {"kind": "organization", "name": "Archive"},
+            "publication_year": 2024,
+        },
+    )
+    document = serialize(result.value, target)
+    validate_document(document, target)
+    path = tmp_path / "datacite.json"
+    path.write_text(document, encoding="utf-8")
+    runner = CliRunner()
+    args = ["validate", "--report", "jsonl", str(path)]
+    assert runner.invoke(cli, args).exit_code == 0
+
+    submitted = json.loads(document)
+    if invalid_field == "schemaVersion":
+        del submitted[invalid_field]
+    elif invalid_field == "titles":
+        submitted[invalid_field] *= 2
+    else:
+        submitted[invalid_field] = None
+    with pytest.raises(ValueError, match="Invalid datacite"):
+        validate_document(submitted, target)
+    path.write_text(json.dumps(submitted), encoding="utf-8")
+    rejected = runner.invoke(cli, args)
+    assert rejected.exit_code == 1
+    (finding,) = json.loads(rejected.stdout)["findings"]
+    assert (finding["check"], finding["pointer"], finding["keyword"]) == (
+        "datacite-schema",
+        pointer,
+        keyword,
+    )
 
 
 @pytest.mark.parametrize("format_name", ["datacite", "datacite.json"])

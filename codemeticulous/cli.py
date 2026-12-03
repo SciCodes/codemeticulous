@@ -13,6 +13,7 @@ import click
 import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
+from jsonschema.protocols import Validator
 from pydantic import BaseModel
 from referencing.exceptions import Unresolvable
 
@@ -34,6 +35,7 @@ from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
     Finding,
     cff_validator,
+    datacite_json_validator,
     load_cff_document,
     load_json,
     load_profile,
@@ -46,6 +48,7 @@ from codemeticulous.targets import (
     MODEL_TARGETS,
     TARGET_FORMATS,
     TARGETS_BY_VERSION,
+    DataCiteJson,
     DataCiteXml,
     Target,
 )
@@ -559,9 +562,17 @@ def _validate_file(
         return outcome, [{"check": "input", "pointer": "", "message": str(exc)}]
 
     findings: list[Finding] = []
-    schema_validator = cff_validator() if model is CitationFileFormat else validator
+    schema_validator: Validator | None
+    if model is CitationFileFormat:
+        schema_validator = cff_validator()
+        check = "cff-schema"
+    elif model is DataCiteJson.model:
+        schema_validator = datacite_json_validator()
+        check = "datacite-schema"
+    else:
+        schema_validator = validator
+        check = "community-schema"
     if schema_validator is not None:
-        check = "cff-schema" if model is CitationFileFormat else "community-schema"
         try:
             findings.extend(
                 schema_finding(error, check)
@@ -586,7 +597,7 @@ def _validate_file(
             findings.append(
                 {"check": "input-model", "pointer": "", "message": str(exc)}
             )
-    if model is not None and model is not CitationFileFormat:
+    if model is not None and model not in (CitationFileFormat, DataCiteJson.model):
         findings.extend(model_findings(model, data))
     return ("failed" if findings else "passed"), findings
 

@@ -9,10 +9,12 @@ adapter and this registry records how to invoke it.
 | --- | --- | --- | --- |
 | `codemeta.json` | CodeMeta | `3.0`, `4.0` | JSON-LD |
 | `cff` | Citation File Format | `1.2.0` | YAML (`CITATION.cff`) |
+| `datacite.json` | DataCite Metadata Schema | `4.6` | JSON |
 | `datacite.xml` | DataCite Metadata Schema | `4.5`, `4.6`, `4.7` | XML |
 
 The converter accepts CodeMeta 3.0 or 4.0, canonical SoftwareMetadata 1, or a
-validated `CollectedSoftwareMetadata` contract as input. Agent workflows must use
+validated `CollectedSoftwareMetadata` contract as input. CodeMeta 2.0 input
+supports direct upgrades to CodeMeta 4.0. Agent workflows must use
 `collected-software-metadata`; direct canonical input is reserved for trusted
 non-agent callers and requires the CLI's explicit `--allow-unprovenanced`
 opt-out. CFF and DataCite ingestion are not yet implemented as deterministic
@@ -71,6 +73,12 @@ license fields and report the source's written terms and location. Canonical
 `cites` relations become CFF references. Use `repository-code` for a source
 repository and avoid duplicating it into `repository` without distinct
 evidence. Email values must be plain addresses rather than Markdown links.
+
+## DataCite JSON 4.6
+
+Use target `datacite.json`, version `4.6`, and output `OUTPUT/datacite.json`.
+The Python target is `DataCiteJson()`. Validation checks the submitted
+document against the bundled DataCite 4.6 JSON schema.
 
 ## DataCite XML 4.5, 4.6, and 4.7
 

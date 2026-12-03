@@ -8,14 +8,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
 
 import yaml
-from jsonschema import Draft7Validator, Draft202012Validator, FormatChecker
+from jsonschema import (
+    Draft7Validator,
+    Draft201909Validator,
+    Draft202012Validator,
+    FormatChecker,
+)
 from jsonschema.exceptions import SchemaError, ValidationError as SchemaValidationError
 from pydantic import BaseModel, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema
 
 from codemeticulous.datacite.xml import validate_datacite_xml
-from codemeticulous.targets import Cff, DataCiteXml, ModelT, Target
+from codemeticulous.targets import Cff, DataCiteJson, DataCiteXml, ModelT, Target
 
 if TYPE_CHECKING:
     from referencing._core import Resolver
@@ -175,6 +180,16 @@ def cff_validator() -> Draft7Validator:
     )
 
 
+@cache
+def datacite_json_validator() -> Draft201909Validator:
+    resource = files("codemeticulous.datacite.schemas").joinpath("4.6", "schema.json")
+    return Draft201909Validator(
+        json.loads(resource.read_text(encoding="utf-8")),
+        format_checker=FormatChecker(formats=("uri",)),
+        registry=Registry(),
+    )
+
+
 def validate_document(
     document: str | bytes | Mapping[str, object], target: Target[ModelT]
 ) -> None:
@@ -194,7 +209,10 @@ def validate_document(
             data = dict(document)
         else:
             data = json.loads(document, parse_constant=_reject_json_constant)
-        target.model.model_validate(data)
+        if isinstance(target, DataCiteJson):
+            datacite_json_validator().validate(data)
+        else:
+            target.model.model_validate(data)
     except SchemaValidationError as exc:
         path = _pointer(exc.absolute_path) or "(root)"
         raise ValueError(

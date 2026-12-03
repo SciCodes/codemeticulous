@@ -121,6 +121,7 @@ def main() -> None:
         for format_name, output, export_version, validation_version in (
             ("codemeta.json", "4.0/codemeta.json", None, "4.0"),
             ("cff", "CITATION.cff", None, None),
+            ("datacite.json", "datacite.json", "4.6", "4.6"),
             ("datacite.xml", "4.5/datacite.xml", "4.5", "4.5"),
             ("datacite.xml", "4.6/datacite.xml", "4.6", "4.6"),
             ("datacite.xml", "4.7/datacite.xml", "4.7", "4.7"),

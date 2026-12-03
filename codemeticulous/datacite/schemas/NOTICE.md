@@ -6,6 +6,6 @@ at commit `591a9cc86eb7989782dde1b49bbc6f5531b71f34`.
 The 4.7 XSD files were copied from the
 [DataCite Metadata Schema 4.7 release](https://schema.datacite.org/meta/kernel-4.7/).
 
-Only `metadata.xsd` and its required `include/*.xsd` files are vendored so
-that `codemeticulous` can validate generated XML reproducibly without network
-access.
+Each XML version includes `metadata.xsd` and its required `include/*.xsd` files.
+The 4.6 directory also contains the JSON Schema used to generate the DataCite
+model and validate submitted JSON documents offline.

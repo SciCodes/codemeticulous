@@ -15,7 +15,7 @@ GitHub Container Registry from a stable GitHub Release in
 3. Run `make release-check check smoke-wheel`. The smoke test installs the
    checked wheel in isolation, discovers and validates a CodeMeta file using
    a community profile and the default CodeMeta V3 model, then converts the
-   file to the default CodeMeta V4 output, CFF, and DataCite XML (4.5, 4.6,
+   file to the default CodeMeta V4 output, CFF, DataCite JSON 4.6, and DataCite XML (4.5, 4.6,
    and 4.7) and validates each result. It also converts the CodeMeta V4
    result back to V3 with an explicit target version and checks the version
    and file format. It validates a CodeMeta V2 record and exercises the
