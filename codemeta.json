@@ -20,22 +20,26 @@
             "roleName": "Developer"
         },
         {
+            "@id": "https://github.com/kellytea",
             "@type": "Person",
             "affiliation": {
                 "@id": "https://ror.org/03efmqc40",
                 "@type": "Organization",
                 "name": "Arizona State University"
             },
+            "email": "kellytea@users.noreply.github.com",
             "familyName": "Tran",
             "givenName": "Kelly"
         },
         {
+            "@id": "https://orcid.org/0000-0002-6523-6079",
             "@type": "Person",
             "affiliation": {
                 "@id": "https://ror.org/03efmqc40",
                 "@type": "Organization",
                 "name": "Arizona State University"
             },
+            "email": "allen.lee@asu.edu",
             "familyName": "Lee",
             "givenName": "Allen"
         }
