@@ -9,6 +9,9 @@ report the affected fields and retain source values for review.
 The reference CLI works with individual metadata files and collections.
 Stable releases also provide a [Docker image][docker].
 
+You can also access codemeticulous from an AI agent that is compatible with agent skills via the bundled
+[research-software-metadata agent skill](#use-the-agent-skill).
+
 ## Install
 
 Requires Python 3.11 or newer.
@@ -95,6 +98,21 @@ the CodeMeta input schema, and `--target-version` to select the output schema.
 
 The [CLI guide][cli] has recipes for citation files and DOI deposits.
 
+## Use the agent skill
+
+From the Git checkout where you use Codex, GitHub Copilot, or Claude Code,
+install the skill for those agents:
+
+```sh
+codemeticulous skill install research-software-metadata --agent all  # installs into .claude/skills and .agents/skills
+```
+
+For example, ask your agent: “Generate CodeMeta 4.0 metadata for
+https://github.com/SciCodes/codemeticulous and show the evidence for each
+author.” The agent collects the evidence, uses codemeticulous to convert and
+validate the record, and saves `provenance.json` alongside the output.
+See the [agent skill guide][skill] for per-agent installation options.
+
 ## Development
 
 Run `uv sync --group dev` and `make check` from a checkout. Packaging and
@@ -110,6 +128,7 @@ project’s [CITATION.cff][cite] provides the author, title, and version.
 [cli]: https://github.com/SciCodes/codemeticulous/blob/main/docs/cli.md
 [profiles]: https://github.com/SciCodes/codemeticulous/blob/main/docs/community-validation.md
 [api]: https://github.com/SciCodes/codemeticulous/blob/main/docs/python-api.md
+[skill]: https://github.com/SciCodes/codemeticulous/blob/main/docs/python-api.md#agent-skill
 [release]: https://github.com/SciCodes/codemeticulous/blob/main/docs/releasing.md
 
 ## License

@@ -16,3 +16,6 @@ wheels/
 
 *~
 .slim
+
+/.agents/skills/research-software-metadata/
+/.claude/skills/research-software-metadata/
