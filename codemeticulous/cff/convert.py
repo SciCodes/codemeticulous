@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from codemeticulous.cff.schema import cff_validator
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
-from codemeticulous.identifiers import normalize_doi
+from codemeticulous.identifiers import normalize_doi, orcid_url
 from codemeticulous.licenses import parse_license_expression
 from codemeticulous.models import (
     Agent,
@@ -53,16 +53,15 @@ def _agent(agent: Agent, path: str, issues: list[ConversionIssue]) -> Person | E
         kwargs["email"] = agent.email
     if agent.url:
         kwargs["website"] = agent.url
-    selected_orcid = False
     for index, identifier in enumerate(agent.identifiers):
-        if (identifier.scheme or "").lower() == "orcid" and not selected_orcid:
-            kwargs["orcid"] = identifier.value
-            selected_orcid = True
+        orcid = orcid_url(identifier.value, identifier.scheme)
+        if orcid and "orcid" not in kwargs:
+            kwargs["orcid"] = orcid
         else:
             issues.append(
                 _issue(
                     f"{path}.identifiers[{index}]",
-                    "omitted agent identifier because CFF exports only the first ORCID",
+                    "omitted agent identifier because CFF exports only the first valid ORCID",
                 )
             )
     if agent.kind == "person":

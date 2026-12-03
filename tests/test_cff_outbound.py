@@ -4,6 +4,7 @@ import pytest
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import ValidationError
 
+from codemeticulous import Cff, CodeMetaVersion, convert, serialize
 from codemeticulous.cff import (
     DoiIdentifier,
     OtherIdentifier,
@@ -73,6 +74,37 @@ def _validate_reference_against_cff_schema(reference: object) -> None:
 def person(name: str = "Ada Lovelace") -> Agent:
     return Agent(
         kind="person", name=name, given_names=["Ada"], family_names=["Lovelace"]
+    )
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        {"@id": "https://orcid.org/0000-0002-6523-6079"},
+        {
+            "identifier": {
+                "@type": "PropertyValue",
+                "propertyID": "ORCID",
+                "value": "0000-0002-6523-6079",
+            }
+        },
+    ],
+)
+def test_cff_preserves_orcid_from_codemeta_author(identity):
+    source = {
+        "name": "Tool",
+        "author": {
+            "@type": "Person",
+            "givenName": "Allen",
+            "familyName": "Lee",
+            **identity,
+        },
+    }
+    result = convert("codemeta", "cff", source, source_version=CodeMetaVersion.V4_0)
+    document = load_cff_document(serialize(result.value, Cff()))
+    assert document["authors"][0]["orcid"] == "https://orcid.org/0000-0002-6523-6079"
+    assert not any(
+        issue.path.startswith("creators[0].identifiers") for issue in result.issues
     )
 
 
