@@ -256,7 +256,16 @@ def _role_actor(
     actors_by_id: dict[str, list[Person | Organization]],
     path: str,
     issues: list[ConversionIssue],
-) -> Person | Organization | None:
+) -> Person | Organization | str | None:
+    # An explicit JSON-LD literal is a name even if a node has the same ID.
+    link = (role.model_extra or {}).get("schema:author")
+    if (
+        role.author is None
+        and isinstance(link, dict)
+        and link.keys() == {"@value"}
+        and isinstance(link["@value"], str)
+    ):
+        return link["@value"]
     try:
         actor = role.author_link
     except ValueError:
@@ -916,7 +925,12 @@ def _role_person_ids(data: SoftwareMetadata) -> dict[int, str]:
             conflicts.update(ids)
             continue
         url = ids.pop()
-        if owners.setdefault(url, agent) != agent:
+        # Compare all remaining details after accounting for ORCID spelling.
+        other_ids = [
+            i for i in agent.identifiers if orcid_url(i.value, i.scheme) != url
+        ]
+        owner = agent.model_copy(update={"identifiers": other_ids})
+        if owners.setdefault(url, owner) != owner:
             conflicts.add(url)
         candidates[id(agent)] = url
         if has_roles:
@@ -1031,7 +1045,14 @@ def _software_metadata_to_codemeta(
             continue
         if contribution.roles:
             payload["contributor"].extend(
-                Role(author=agent, role_name=role) for role in contribution.roles
+                (
+                    Role.model_validate(
+                        {"roleName": role, "schema:author": {"@value": agent}}
+                    )
+                    if isinstance(agent, str)
+                    else Role(author=agent, role_name=role)
+                )
+                for role in contribution.roles
             )
         else:
             payload["contributor"].append(agent)
