@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Literal, cast, overload
+from typing import Literal, Protocol, cast, overload, runtime_checkable
 
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_jsonable_python
+from pydantic_codemeta import CODEMETA_V3_CONTEXT  # type: ignore[import-untyped]
 
 from codemeticulous.codemeta.convert import codemeta_to_software_metadata
 from codemeticulous.codemeta.migrate import migrate_codemeta_to_v4
-from codemeticulous.codemeta.models import CodeMetaV3, CodeMetaV4
+from codemeticulous.codemeta.models import CODEMETA_V4_CONTEXT, CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionError, ConversionResult, Transformation
 from codemeticulous.formats import (
     SOURCE_FORMATS,
@@ -27,10 +28,22 @@ from codemeticulous.targets import (
     Target,
 )
 
+
+@runtime_checkable
+class _CodeMetaInput(Protocol):
+    """JSON-LD interface provided by upstream CodeMeta models."""
+
+    @property
+    def context(self) -> object: ...
+
+    def to_jsonld(self) -> dict[str, object]: ...
+
+
 SourceData = (
     Mapping[str, object]
     | CodeMetaV3
     | CodeMetaV4
+    | _CodeMetaInput
     | SoftwareMetadata
     | CollectedSoftwareMetadata
 )
@@ -55,7 +68,6 @@ def _direct_codemeta_upgrade(
         source_format is not MetadataFormat.CODEMETA
         or not isinstance(target, CodeMetaJsonV4)
         or source_version is CodeMetaVersion.V4_0
-        or (source_version is None and isinstance(source_data, CodeMetaV4))
     ):
         return None
     if isinstance(source_data, CodeMetaV3):
@@ -79,9 +91,7 @@ def _canonicalize(
     if source_format is MetadataFormat.CODEMETA:
         try:
             model: type[CodeMetaV3] | type[CodeMetaV4] = CodeMetaV3
-            if source_version is CodeMetaVersion.V4_0 or (
-                source_version is None and isinstance(source_data, CodeMetaV4)
-            ):
+            if source_version is CodeMetaVersion.V4_0:
                 model = CodeMetaV4
             submitted = dict(source_data) if isinstance(source_data, Mapping) else None
             if submitted is not None:
@@ -152,7 +162,7 @@ def convert(
 def convert(
     source_format: Literal[MetadataFormat.CODEMETA],
     target: Target[ModelT],
-    source_data: CodeMetaV3 | CodeMetaV4,
+    source_data: CodeMetaV3 | CodeMetaV4 | _CodeMetaInput,
     *,
     source_version: CodeMetaVersion | None = None,
 ) -> ConversionResult[ModelT]: ...
@@ -204,6 +214,24 @@ def convert(
         raise ConversionError("Pass two format names or a MetadataFormat and a Target.")
     if source_version is not None and not isinstance(source_version, CodeMetaVersion):
         raise ConversionError("CodeMeta source version must be a CodeMetaVersion.")
+    if source_format is MetadataFormat.CODEMETA and isinstance(
+        source_data, _CodeMetaInput
+    ):
+        context = source_data.context
+        if context == CODEMETA_V3_CONTEXT:
+            model_version = CodeMetaVersion.V3_0
+        elif context == CODEMETA_V4_CONTEXT:
+            model_version = CodeMetaVersion.V4_0
+        else:
+            raise ConversionError("CodeMeta model input requires a 3.0 or 4.0 context.")
+        if source_version is not None and source_version is not model_version:
+            raise ConversionError(
+                f"CodeMeta source version {source_version.value} conflicts with "
+                f"the model's {model_version.value} context."
+            )
+        source_version = model_version
+        if not isinstance(source_data, (CodeMetaV3, CodeMetaV4)):
+            source_data = source_data.to_jsonld()
     migrated = _direct_codemeta_upgrade(
         source_format, target, source_data, source_version
     )

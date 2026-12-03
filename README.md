@@ -2,11 +2,12 @@
 
 codemeticulous is a Python library for validating and translating research
 software metadata. It provides typed models for CodeMeta, Citation File Format
-(CFF), and DataCite. Ambiguous or conflicting data and differences between
-formats can lead to lossy conversions. The library reports the problems it
-detects and can preserve source data and transformation details for review.
+(CFF), and DataCite, and a shared model for converting CodeMeta records to
+CFF or DataCite. When a conversion changes or omits metadata, the library can
+report the affected fields and retain source values for review.
 
-The included reference CLI works with individual metadata files and collections.
+The reference CLI works with individual metadata files and collections.
+Stable releases also provide a [Docker image][docker].
 
 ## Install
 
@@ -18,8 +19,9 @@ python -m pip install codemeticulous
 
 ## Convert a record in Python
 
-Sam verified that the results for the fictional RiverGrid release could be
-reproduced. The CodeMeta record credits Sam with the CRediT role `Validation`.
+Sam reproduced the results of an ensemble of simulations for the fictional
+RiverGrid release. The CodeMeta record credits Sam with the CRediT role
+`Validation`.
 
 ```python
 from codemeticulous import DataCiteJson, MetadataFormat, convert
@@ -89,8 +91,7 @@ The CLI defaults to V3 for CodeMeta input and V4 for CodeMeta-to-CodeMeta
 output. Use `--from` to specify the input format, `--source-version` to select
 the CodeMeta input schema, and `--target-version` to select the output schema.
 
-The [CLI guide][cli] has recipes for citation files and DOI deposits. A
-[Docker image][docker] is available for stable releases.
+The [CLI guide][cli] has recipes for citation files and DOI deposits.
 
 ## Development
 

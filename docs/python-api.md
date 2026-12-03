@@ -30,8 +30,14 @@ selects the canonical model's version 1, and `DataCiteJson()` uses DataCite
 4.6 JSON. For XML, choose a `DataCiteVersion` when constructing `DataCiteXml`.
 Reuse the target for conversion, serialization, and validation.
 
-CodeMeta JSON targets preserve explicit nulls in extension properties,
-including extensions on nested actors.
+Serializing a CodeMeta result preserves explicit nulls in its extension
+properties, including extensions on nested actors.
+
+Pass a `pydantic-codemeta` model directly to `convert()` to convert its
+`to_jsonld()` representation. Its V3 or V4 context selects the source
+version. An explicit `source_version` must agree with that context.
+For a direct upgrade that must preserve the submitted JSON, pass the original
+mapping. An upstream model can supply defaults such as a nested actor's type.
 
 For names read from configuration, use two strings, for example
 `convert(source_format="codemeta", target="cff", source_data=data)`. This form

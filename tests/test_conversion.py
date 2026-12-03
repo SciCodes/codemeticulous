@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 from pydantic import ValidationError
-from pydantic_codemeta import CodeMetaV3
+from pydantic_codemeta import CodeMeta, CodeMetaV3, Organization
 
 from codemeticulous import convert as public_convert
 from codemeticulous import (
@@ -274,6 +274,49 @@ def test_codemeta_serialization_preserves_extension_nulls(target) -> None:
     assert payload == model.to_jsonld()
     assert payload["ex:nullable"] is None
     assert payload["author"]["ex:nullable"] is None
+
+
+def test_convert_accepts_upstream_codemeta_v3_model() -> None:
+    source = CodeMetaV3.from_jsonld({**CODEMETA, "fileFormat": "application/zip"})
+
+    assert convert(MetadataFormat.CODEMETA, Cff(), source).value.title == source.name
+    upgraded = convert(MetadataFormat.CODEMETA, CodeMetaJsonV4(), source)
+    assert upgraded.value.encoding_format == "application/zip"
+
+    with pytest.raises(ConversionError, match="conflicts with the model's 3.0 context"):
+        convert(
+            MetadataFormat.CODEMETA, Cff(), source, source_version=CodeMetaVersion.V4_0
+        )
+    with pytest.raises(ConversionError, match="Invalid codemeta source"):
+        convert(MetadataFormat.CODEMETA, Cff(), CodeMetaV3())
+
+
+def test_convert_rejects_an_unsupported_upstream_context() -> None:
+    source = CodeMeta.from_jsonld(
+        {"name": "Tool", "@context": {"ex": "https://example.org/"}}
+    )
+    with pytest.raises(ConversionError, match="requires a 3.0 or 4.0 context"):
+        convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), source)
+
+
+def test_upstream_organization_keeps_its_model_type() -> None:
+    source = CodeMetaV3(name="Tool", author=Organization(name="The Lab"))
+    canonical = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), source)
+    assert canonical.value.creators[0].kind == "organization"
+    upgraded = convert(MetadataFormat.CODEMETA, CodeMetaJsonV4(), source)
+    assert upgraded.value.to_jsonld()["author"]["@type"] == "Organization"
+
+
+def test_convert_infers_v4_from_upstream_model_context() -> None:
+    source = CodeMeta.from_jsonld(
+        {
+            **CODEMETA,
+            "@context": "https://w3id.org/codemeta/4.0",
+            "encodingFormat": "application/zip",
+        }
+    )
+    result = convert(MetadataFormat.CODEMETA, SoftwareMetadataJson(), source)
+    assert result.value.formats == ["application/zip"]
 
 
 def test_codemeta_doi_prefix_converts_to_valid_cff() -> None:
