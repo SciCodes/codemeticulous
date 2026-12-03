@@ -147,6 +147,15 @@ class CollectedSoftwareMetadata(_CollectionModel):
 
     @model_validator(mode="after")
     def validate_provenance(self) -> Self:
+        """Check provenance against canonical values and require evidence for each leaf.
+
+        FIXME: Check missing and ambiguous paths against the SoftwareMetadata
+        schema. A typo currently passes the same check as an absent optional field.
+
+        FIXME: Index supported paths and look up each leaf and its ancestors
+        at field and list-index boundaries. Scanning every supported path for
+        each leaf can take quadratic time on individually evidenced fields.
+        """
         source_ids = [source.id for source in self.sources]
         if len(source_ids) != len(set(source_ids)):
             raise ValueError("source IDs must be unique")
@@ -235,8 +244,7 @@ def validate_collection(
     """Validate provider output against the structured collection contract."""
 
     if isinstance(value, CollectedSoftwareMetadata):
-        CollectedSoftwareMetadata.model_validate(value.model_dump(mode="json"))
-        return value
+        return CollectedSoftwareMetadata.model_validate(value.model_dump(mode="json"))
     return CollectedSoftwareMetadata.model_validate(dict(value))
 
 

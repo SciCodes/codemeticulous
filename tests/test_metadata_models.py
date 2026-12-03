@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from codemeticulous import (
     Affiliation,
     Agent,
+    Cff,
     CollectedSoftwareMetadata,
     Contribution,
     ConversionIssue,
@@ -14,10 +15,12 @@ from codemeticulous import (
     FieldCollection,
     Identifier,
     License,
+    MetadataFormat,
     RelatedResource,
     SoftwareMetadata,
     SourceReference,
     collection_json_schema,
+    convert,
     validate_collection,
 )
 
@@ -60,8 +63,21 @@ def test_collection_validates_selected_evidence_and_complete_provenance() -> Non
         ),
     )
 
-    assert validate_collection(collection) is collection
+    assert validate_collection(collection) == collection
     assert collection.fields[0].evidence[0].source_id == "release"
+
+
+def test_conversion_uses_revalidated_nested_models():
+    creator = {"kind": "person", "name": "Ada"}
+    collection = CollectedSoftwareMetadata(
+        metadata=SoftwareMetadata(title="Tool", creators=[Agent(**creator)]),
+        sources=(SOURCE,),
+        fields=(_retrieved("title", "Tool"), _retrieved("creators", [creator])),
+    )
+    collection.metadata.creators[0] = creator
+    with pytest.warns(UserWarning, match="PydanticSerializationUnexpectedValue"):
+        result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, Cff(), collection)
+    assert result.value.authors[0].given_names == "Ada"
 
 
 def test_collection_requires_evidence_for_unmapped_properties_as_a_whole() -> None:
@@ -107,7 +123,7 @@ def test_collection_accepts_default_values_in_object_evidence() -> None:
         ),
     )
 
-    assert validate_collection(collection) is collection
+    assert validate_collection(collection) == collection
 
 
 @pytest.mark.parametrize(

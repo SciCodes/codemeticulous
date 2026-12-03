@@ -79,6 +79,9 @@ result = convert(MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collected)
 provenance = collected.with_transformations(*result.transformations)
 ```
 
+Use the collection returned by `validate_collection` for conversion and the
+provenance sidecar. It revalidates even an existing collection instance.
+
 The collection contract requires supporting evidence for every populated
 `SoftwareMetadata` field and preserves retrieved, inferred, ambiguous,
 conflicting, and missing classifications separately from target serialization.
