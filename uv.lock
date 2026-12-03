@@ -396,7 +396,7 @@ requires-dist = [
     { name = "lxml", specifier = ">=5.3,<7" },
     { name = "packaging", specifier = ">=24.2" },
     { name = "pydantic", specifier = ">=2.9.2,<3" },
-    { name = "pydantic-codemeta", specifier = ">=0.2.0,<0.3" },
+    { name = "pydantic-codemeta", specifier = "==0.3.0" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "referencing", specifier = ">=0.28.4" },
     { name = "rfc3986-validator", specifier = ">=0.1.1" },
@@ -1297,14 +1297,14 @@ wheels = [
 
 [[package]]
 name = "pydantic-codemeta"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/15/9b/491dad0cf249797657179069bec6de9279e8fc1a63767324d63f9a13be89/pydantic_codemeta-0.2.0.tar.gz", hash = "sha256:79668d02d83490172b2e437fc76cac63a3cf661f82dbb70bab1447a3fb811ba6", size = 20460, upload-time = "2026-11-30T18:43:56.759Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f8/ea/015e74a3e955a448282fb23f4028ba3368bede5ea7d5e2cbceaafc09aac2/pydantic_codemeta-0.3.0.tar.gz", hash = "sha256:3f46a46c92b9cc16d728d1bff6b2a6abbe95ab07e2c5751c2c2acc83fe421bf2", size = 24893, upload-time = "2026-12-03T18:59:48.987Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5c/bb/d75b4cb30ba3facf928b1d77a1d3d8445d6a94d220f55b1daba221144f1a/pydantic_codemeta-0.2.0-py3-none-any.whl", hash = "sha256:0e4305165471e54241f7a1c4a394553cabc755988522d16575782a462f8eb9b5", size = 11303, upload-time = "2026-11-30T18:43:55.877Z" },
+    { url = "https://files.pythonhosted.org/packages/50/e6/db10f8c7804987f971256f98bf1ec785afa427386529c2368b96c1a74fdd/pydantic_codemeta-0.3.0-py3-none-any.whl", hash = "sha256:f72f6df421ace96e811085054a9c5f1ac0fc31f09e8a05732c240b4e2c2ebc62", size = 13123, upload-time = "2026-12-03T18:59:48.096Z" },
 ]
 
 [[package]]

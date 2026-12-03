@@ -1,9 +1,13 @@
 import json
 from datetime import date
 
+import pytest
+
 from codemeticulous import (
     CodeMetaJson,
+    CodeMetaVersion,
     MetadataFormat,
+    SoftwareMetadataJson,
     convert,
     serialize,
     validate_collection,
@@ -200,12 +204,53 @@ def test_same_name_authors_distinguished_only_by_unmapped_fields():
     assert result.transformations[0].source_data == source
 
 
-def test_conflicting_actor_records_keep_role_unresolved() -> None:
+@pytest.mark.parametrize("version", [CodeMetaVersion.V3_0, CodeMetaVersion.V4_0])
+@pytest.mark.parametrize("link", ["p1", {"@id": "p1"}])
+def test_role_links_to_author_by_prefixed_reference(version, link):
+    role = {
+        "@type": "Role",
+        "@id": "role1",
+        "roleName": "Developer",
+        "schema:author": link,
+    }
+    person = {"@type": "Person", "@id": "p1", "name": "Scott Foster"}
+    source = {"name": "Tool", "author": [role, person]}
+
+    target = SoftwareMetadataJson()
+    result = convert(MetadataFormat.CODEMETA, target, source, source_version=version)
+    contributions = json.loads(serialize(result.value, target))["contributors"]
+
+    assert [(c["agent"]["name"], c["roles"]) for c in contributions] == [
+        ("Scott Foster", ["Developer"])
+    ]
+    assert not any("unresolved" in issue.message for issue in result.issues)
+
+
+@pytest.mark.parametrize("link", [[], {"@id": "p2"}])
+def test_invalid_or_conflicting_prefixed_author_does_not_assign_role(link):
+    person = {"@type": "Person", "@id": "p1", "name": "Scott"}
+    role = {
+        "@type": "Role",
+        "@id": "p1",
+        "author": "p1",
+        "schema:author": link,
+        "roleName": "Developer",
+    }
+    result = convert(
+        "codemeta", "software-metadata", {"name": "Tool", "author": [person, role]}
+    )
+
+    assert result.value.contributors == []
+    assert any("invalid or conflicting" in issue.message for issue in result.issues)
+
+
+@pytest.mark.parametrize("author_key", ["author", "schema:author"])
+def test_conflicting_actor_records_keep_role_unresolved(author_key) -> None:
     people = [
         {"@type": "Person", "@id": "p1", "name": "Ada"},
         {"@type": "Person", "@id": "p1", "name": "Grace"},
     ]
-    role = {"@type": "Role", "roleName": "maintainer", "author": {"@id": "p1"}}
+    role = {"@type": "Role", "roleName": "maintainer", author_key: {"@id": "p1"}}
     source = {"name": "Tool", "author": [*people, role]}
 
     result = convert("codemeta", "software-metadata", source)

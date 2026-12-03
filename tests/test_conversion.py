@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 from pydantic import ValidationError
-from pydantic_codemeta import CodeMeta, CodeMetaV3, Organization
+from pydantic_codemeta import CodeMeta, CodeMetaV3, CodeMetaV4, Organization
 
 from codemeticulous import convert as public_convert
 from codemeticulous import (
@@ -307,8 +307,9 @@ def test_upstream_organization_keeps_its_model_type() -> None:
     assert upgraded.value.to_jsonld()["author"]["@type"] == "Organization"
 
 
-def test_convert_infers_v4_from_upstream_model_context() -> None:
-    source = CodeMeta.from_jsonld(
+@pytest.mark.parametrize("model", [CodeMeta, CodeMetaV4])
+def test_convert_infers_v4_from_upstream_model_context(model) -> None:
+    source = model.from_jsonld(
         {
             **CODEMETA,
             "@context": "https://w3id.org/codemeta/4.0",

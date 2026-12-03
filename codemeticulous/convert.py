@@ -5,11 +5,15 @@ from typing import Literal, Protocol, cast, overload, runtime_checkable
 
 from pydantic import BaseModel, ValidationError
 from pydantic_core import to_jsonable_python
-from pydantic_codemeta import CODEMETA_V3_CONTEXT  # type: ignore[import-untyped]
 
 from codemeticulous.codemeta.convert import codemeta_to_software_metadata
 from codemeticulous.codemeta.migrate import migrate_codemeta_to_v4
-from codemeticulous.codemeta.models import CODEMETA_V4_CONTEXT, CodeMetaV3, CodeMetaV4
+from codemeticulous.codemeta.models import (
+    CODEMETA_V3_CONTEXT,
+    CODEMETA_V4_CONTEXT,
+    CodeMetaV3,
+    CodeMetaV4,
+)
 from codemeticulous.conversion import ConversionError, ConversionResult, Transformation
 from codemeticulous.formats import (
     SOURCE_FORMATS,
@@ -36,7 +40,7 @@ class _CodeMetaInput(Protocol):
     @property
     def context(self) -> object: ...
 
-    def to_jsonld(self) -> dict[str, object]: ...
+    def to_jsonld(self) -> Mapping[str, object]: ...
 
 
 SourceData = (

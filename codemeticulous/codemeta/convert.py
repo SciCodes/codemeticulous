@@ -19,7 +19,12 @@ from pydantic_codemeta import (
 )
 from pydantic_core import to_jsonable_python
 
-from codemeticulous.codemeta.models import CODEMETA_V4_CONTEXT, CodeMetaV3, CodeMetaV4
+from codemeticulous.codemeta.models import (
+    CODEMETA_V3_CONTEXT,
+    CODEMETA_V4_CONTEXT,
+    CodeMetaV3,
+    CodeMetaV4,
+)
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
 from codemeticulous.identifiers import doi_comparison_key, normalize_doi
 from codemeticulous.licenses import parse_license_expression
@@ -219,13 +224,19 @@ def _role_actor(
     path: str,
     issues: list[ConversionIssue],
 ) -> Person | Organization | None:
-    actor = role.author
+    try:
+        actor = role.author_link
+    except ValueError:
+        issues.append(
+            _issue(
+                path,
+                "left role unresolved because its author link is invalid or conflicting",
+            )
+        )
+        return None
     if isinstance(actor, (Person, Organization)):
-        if not _is_actor_reference(actor):
-            return actor
-        reference = actor.id
-    else:
-        reference = actor if actor is not None else role.id
+        return actor
+    reference = actor if actor is not None else role.id
 
     candidates = actors_by_id.get(reference, []) if reference is not None else []
     if len(candidates) == 1:
@@ -828,7 +839,7 @@ def _software_metadata_to_codemeta(
     issues: list[ConversionIssue] = []
     v4 = model is CodeMetaV4
     payload = {
-        "@context": CODEMETA_V4_CONTEXT if v4 else "https://w3id.org/codemeta/3.0",
+        "@context": CODEMETA_V4_CONTEXT if v4 else CODEMETA_V3_CONTEXT,
         "@type": "SoftwareSourceCode",
         **_codemeta_base_properties(data, v4=v4),
     }
