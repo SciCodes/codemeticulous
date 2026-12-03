@@ -67,6 +67,137 @@ def test_cli_codemeta_aliases_share_the_same_default(tmp_path: Path) -> None:
         assert payload["@context"] == "https://w3id.org/codemeta/3.0"
 
 
+@pytest.mark.parametrize(
+    (
+        "options",
+        "source_data",
+        "source_format",
+        "source_version",
+        "target_format",
+        "target_version",
+    ),
+    [
+        (
+            ["--to", "codemeta"],
+            {"name": "Tool"},
+            "codemeta.json",
+            "3.0",
+            "codemeta.json",
+            "4.0",
+        ),
+        (
+            [
+                "--from",
+                "software-metadata",
+                "--allow-unprovenanced",
+                "--to",
+                "software-metadata",
+                "--version",
+                "1",
+            ],
+            {"title": "Tool"},
+            "software-metadata",
+            "1",
+            "software-metadata",
+            "1",
+        ),
+    ],
+)
+def test_direct_report_records_lossless_conversion(
+    tmp_path,
+    options,
+    source_data,
+    source_format,
+    source_version,
+    target_format,
+    target_version,
+):
+    source = tmp_path / "codemeta.json"
+    source.write_text(json.dumps(source_data))
+    report = tmp_path / "conversion-report.json"
+    result = CliRunner().invoke(
+        cli, ["convert", *options, "--conversion-report", str(report), str(source)]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)
+    assert json.loads(report.read_text()) == {
+        "source_format": source_format,
+        "source_version": source_version,
+        "target_format": target_format,
+        "target_version": target_version,
+        "transformations": [],
+    }
+
+
+def test_direct_report_preserves_lossy_steps(tmp_path):
+    source = tmp_path / "codemeta.json"
+    data = {
+        "@context": "https://w3id.org/codemeta/4.0",
+        "name": "Tool",
+        "author": {"@type": "Person", "name": "Ada"},
+        "issueTracker": "https://example.org/issues",
+        "readme": "https://example.org/readme",
+    }
+    source.write_text(json.dumps(data))
+    report = tmp_path / "report.json"
+    output = tmp_path / "CITATION.cff"
+    args = [
+        "convert",
+        "--source-version",
+        "4.0",
+        "--to",
+        "cff",
+        "--conversion-report",
+        str(report),
+        "--output",
+        str(output),
+        str(source),
+    ]
+    runner = CliRunner()
+    converted = runner.invoke(cli, args)
+    assert converted.exit_code == 0, converted.output
+    payload = json.loads(report.read_text())
+    assert (
+        payload["source_version"],
+        payload["target_format"],
+        payload["target_version"],
+    ) == ("4.0", "cff", "1.2.0")
+    imported, exported = payload["transformations"]
+    assert imported["source_data"] == data
+    assert exported["source_data"]["issue_tracker"] == data["issueTracker"]
+    assert any(issue["path"] == "issue_tracker" for issue in exported["issues"])
+    assert runner.invoke(cli, ["validate", str(output)]).exit_code == 0
+    report.write_text("existing report")
+    assert runner.invoke(cli, args).exit_code == 1
+    assert report.read_text() == "existing report"
+
+
+def test_direct_report_rolls_back_on_failed_export(tmp_path):
+    source = tmp_path / "codemeta.json"
+    source.write_text('{"name":"Tool"}')
+    report = tmp_path / "report.json"
+    args = [
+        "convert",
+        "--to",
+        "codemeta",
+        "--conversion-report",
+        str(report),
+        str(source),
+    ]
+    runner = CliRunner()
+    assert runner.invoke(cli, [*args, "--output", str(report)]).exit_code == 2
+    assert (
+        runner.invoke(
+            cli, [*args, "--output", str(tmp_path / "missing" / "out.json")]
+        ).exit_code
+        == 1
+    )
+    assert not report.exists()
+    collected = runner.invoke(cli, [*args, "--from", "collected-software-metadata"])
+    assert collected.exit_code == 2
+    assert "--provenance-output" in collected.stderr
+
+
 def test_cli_converts_and_validates_conventional_citation_paths(tmp_path: Path) -> None:
     source = tmp_path / "codemeta.json"
     output = tmp_path / "CITATION.cff"
@@ -502,7 +633,7 @@ def test_failed_export_keeps_a_replacement_sidecar(
         raise OSError("artifact write failed")
 
     monkeypatch.setattr(
-        "codemeticulous.cli._write_collected_output", replace_sidecar_and_fail
+        "codemeticulous.cli._write_checked_output", replace_sidecar_and_fail
     )
     result = CliRunner().invoke(
         cli,

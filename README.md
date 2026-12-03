@@ -1,25 +1,10 @@
 # codemeticulous
 
-`codemeticulous` validates and converts software metadata with Pydantic v2.
-The neutral `SoftwareMetadata` model is the hub for the currently supported
-outbound graph:
-
-```text
-codemeta -------------------\
-software-metadata -----------> software-metadata -> codemeta
-collected-software-metadata -/                    -> cff
-                                                  -> datacite
-```
-
-CodeMeta 3.0 and 4.0, canonical `SoftwareMetadata` version 1, and the
-provenance-bearing `CollectedSoftwareMetadata` contract are supported inputs.
-CodeMeta 2.0 input supports validation and direct migration to 4.0.
-Targets include CodeMeta 3.0 and 4.0, CFF 1.2.0, DataCite JSON 4.6, and
-DataCite XML 4.5, 4.6, or 4.7.
-Versioned DataCite XML output is validated offline against the requested XSD.
-CLI conversions from CodeMeta can omit the target version for formats with a
-default. Conversions return a `ConversionResult` whose `value` is the target model
-and its ordered `issues` describe non-fatal information loss.
+Use `codemeticulous` to check a software release’s metadata, validate a collection
+of repository submissions, or prepare citation and DOI deposit files from CodeMeta.
+You can also upgrade an archived CodeMeta record to 4.0. When you have collected
+metadata with field-level evidence, you can carry that evidence and any reported
+conversion losses alongside the export.
 
 ## Choosing an export format
 
@@ -28,11 +13,6 @@ and its ordered `issues` describe non-fatal information loss.
 | General software metadata | CodeMeta JSON-LD (`codemeta.json`), using 4.0 for new CLI exports unless the recipient requires 3.0 |
 | DOI registration | DataCite XML, using the version required by the registration workflow |
 | Software citation | Citation File Format 1.2.0 (`CITATION.cff`) |
-
-CodeMeta and DataCite are the richer exports, and each preserves different
-parts of the collection. Keep `provenance.json` as the full-fidelity record
-alongside the exports. It retains the canonical metadata, source evidence,
-unresolved conflicts, and reported transformation losses.
 
 ## Installation
 
@@ -47,6 +27,45 @@ uv sync --group dev
 ```
 
 ## Command line
+
+### Validate a release before publishing
+
+From a checkout containing these files, run the checks that apply to your release:
+
+```sh
+codemeticulous validate CITATION.cff
+codemeticulous validate --version 4.0 codemeta.json
+codemeticulous validate --version 4.7 datacite.xml
+```
+
+For a renamed file, select the format explicitly. For example, use
+`codemeticulous validate --format codemeta --version 2.0 archive.json`
+before upgrading a CodeMeta 2.0 record.
+
+### Validate a collection of submissions
+
+To check two known CodeMeta 4.0 submissions together, pass both paths.
+For a directory of submissions, use recursive discovery and request a summary.
+
+```sh
+codemeticulous validate --version 4.0 records/tool-a/codemeta.json records/tool-b/codemeta.json
+codemeticulous validate --version 4.0 --discover records --exclude vendor --summary
+```
+
+A repository can also require fields or constrain values with a community
+JSON Schema. This CI example checks each submitted document against both the
+profile and the 4.0 model, and saves per-file findings and a summary as JSON Lines.
+
+```sh
+codemeticulous validate --version 4.0 --schema repository.schema.json \
+  --discover records --exclude vendor --report jsonl --summary > validation.jsonl
+```
+
+Omit `--version` for a profile-only check, or use `--check-input-model` to
+include the default 3.0 model. See [Community validation profiles][community-validation]
+for a sample schema and the report contract.
+
+[community-validation]: https://github.com/SciCodes/codemeticulous/blob/main/docs/community-validation.md
 
 ### Input filenames and versions
 
@@ -102,23 +121,6 @@ terms, the converter omits the CFF license fields and reports a warning.
 The canonical record can retain all licenses and the written terms in
 `license_statement`.
 
-### Check CodeMeta submissions in CI
-
-Given a directory of submissions and a repository JSON Schema, discover the
-CodeMeta records, skip vendored copies, and write JSON Lines with a summary.
-
-```sh
-codemeticulous validate --schema repository.schema.json --discover records \
-  --exclude vendor --report jsonl --summary
-```
-
-Add `--version 4.0` to check the CodeMeta 4.0 model alongside the profile.
-Use `--check-input-model` to add the default 3.0 model check. See
-[Community validation profiles][community-validation] for a sample schema and
-the report contract.
-
-[community-validation]: https://github.com/SciCodes/codemeticulous/blob/main/docs/community-validation.md
-
 ### Upgrade a CodeMeta release record to 4.0
 
 Keep the original 3.0 record and validate the 4.0 export. File formats are
@@ -168,29 +170,48 @@ required by the registration workflow. This example uses 4.7.
 
 ```sh
 mkdir -p build
-codemeticulous convert --to datacite.xml --target-version 4.7 \
-  --output build/datacite.xml release/codemeta.json
+codemeticulous convert --source-version 3.0 --to datacite.xml --target-version 4.7 \
+  --output build/datacite.xml --conversion-report build/conversion-report.json \
+  release/codemeta.json
 codemeticulous validate --version 4.7 build/datacite.xml
 ```
+
+The optional report records `source_format`, `source_version`, `target_format`,
+and `target_version` using the resolved schema versions. Its `transformations`
+array contains each step that reported issues, in order, with the field paths,
+messages, and source data for that step. A conversion with no reported issues
+writes the same format and version fields with an empty array. Choose a new
+report path for each export. Conversion diagnostics also go to stderr.
 
 Versions 4.5, 4.6, and 4.7 are supported. A landing-page URL appears as `url`
 in DataCite JSON and as a URL alternate identifier in XML. DataCite XML
 validation rejects `DOCTYPE` declarations.
 
-### Export from a collected metadata record
+### Keep an audit record with a DOI deposit
 
-When a collection process has produced `provenance.json`, write the export and
-the updated provenance record to separate paths. The provenance output must
-be a new file. If the export fails, the CLI removes the sidecar it created so
-you can fix the issue and retry.
+If your collection workflow produced a `CollectedSoftwareMetadata` JSON file,
+you can export DataCite XML and save a copy of the collection with the reported
+conversion issues. This example assumes the collected record has the DOI,
+creator, publisher, and publication year needed for the deposit.
 
 ```sh
-mkdir -p build
+mkdir -p build/deposit
 codemeticulous convert --from collected-software-metadata \
-  --to codemeta --target-version 3.0 --output build/codemeta.json \
-  --provenance-output build/provenance.json provenance.json
-codemeticulous validate build/codemeta.json
+  --to datacite.xml --target-version 4.7 --output build/deposit/datacite.xml \
+  --provenance-output build/deposit/provenance.json provenance.json
+codemeticulous validate --version 4.7 build/deposit/datacite.xml
 ```
+
+For example, if the collection includes an issue tracker URL, the DataCite
+export reports its omission. The sidecar keeps the URL in `metadata`, its
+field-level evidence in `fields` and `sources`, and the omission in
+`transformations`. The sidecar path must be new. If the export fails, the CLI
+removes the sidecar it created so you can retry.
+
+The CLI supports `--provenance-output` with `--from collected-software-metadata`.
+For direct CodeMeta or SoftwareMetadata input, use `--conversion-report FILE`
+to save a structured account of that conversion. Python callers can also inspect `result.transformations`
+for structured issues and source data.
 
 Conversion issues go to stderr. The target document goes to stdout when
 `--output` is omitted or set to `-`. Both commands use exit code `2` for

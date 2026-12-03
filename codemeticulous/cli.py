@@ -164,6 +164,12 @@ def cli() -> None:
     help="Write to FILE. Omit or use '-' for stdout.",
 )
 @click.option(
+    "--conversion-report",
+    type=click.Path(dir_okay=False, path_type=Path),
+    metavar="FILE",
+    help="Write a new JSON report with format versions and transformation details for a direct conversion.",
+)
+@click.option(
     "--provenance-output",
     type=click.Path(dir_okay=False, path_type=Path),
     help="Write a new copy of the collected provenance with conversion issues appended.",
@@ -183,6 +189,7 @@ def convert_command(
     version: str | None,
     input_file: str,
     output_path: str | None,
+    conversion_report: Path | None,
     provenance_output: Path | None,
     verbose: bool,
     allow_unprovenanced: bool,
@@ -204,6 +211,13 @@ def convert_command(
             )
     source = SOURCE_FORMATS[source_format]
     target_kind = TARGET_FORMATS[target_format]
+    if (
+        conversion_report is not None
+        and source is MetadataFormat.COLLECTED_SOFTWARE_METADATA
+    ):
+        raise click.UsageError(
+            "Use --provenance-output for collected-software-metadata input."
+        )
     if source_version is not None and source is not MetadataFormat.CODEMETA:
         raise click.UsageError("--source-version requires CodeMeta input.")
     if (
@@ -228,14 +242,16 @@ def convert_command(
         )
 
     try:
+        sidecar_path = conversion_report or provenance_output
         if (
-            provenance_output is not None
+            sidecar_path is not None
             and output_path not in (None, "-")
-            and Path(output_path).resolve() == provenance_output.resolve()
+            and Path(output_path).resolve() == sidecar_path.resolve()
         ):
-            raise click.UsageError(
-                "--output and --provenance-output must be different files."
+            option = (
+                "--conversion-report" if conversion_report else "--provenance-output"
             )
+            raise click.UsageError(f"--output and {option} must be different files.")
         input_data = _load_json_model_input(Path(input_file))
         if not isinstance(input_data, Mapping):
             raise ConversionError("Source metadata must be an object")
@@ -265,28 +281,49 @@ def convert_command(
             output_data = _dump_legacy(result.value)
         else:
             output_data = serialize(result.value, target)
+        sidecar_data = None
+        if conversion_report is not None:
+            sidecar_data = json.dumps(
+                {
+                    "source_format": source.value,
+                    "source_version": source_version
+                    or MODEL_TARGETS[source].version.value,
+                    "target_format": target.name,
+                    "target_version": target.version.value,
+                    "transformations": [
+                        step.model_dump(mode="json") for step in result.transformations
+                    ],
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+                indent=2,
+            )
+        elif collection is not None:
+            updated = collection.with_transformations(*result.transformations)
+            sidecar_data = updated.model_dump_json(indent=2)
+        protected_input = (
+            Path(input_file)
+            if source is MetadataFormat.COLLECTED_SOFTWARE_METADATA
+            else None
+        )
         # Keep the sidecar's inode live until rollback has finished.
         with ExitStack() as open_files, ExitStack() as rollback:
             sidecar = None
             sidecar_stat = None
-            if provenance_output is not None and collection is not None:
-                updated = collection.with_transformations(*result.transformations)
-                sidecar_data = updated.model_dump_json(indent=2)
+            if sidecar_path is not None and sidecar_data is not None:
                 sidecar = open_files.enter_context(
-                    provenance_output.open("x", encoding="utf-8")
+                    sidecar_path.open("x", encoding="utf-8")
                 )
                 sidecar_stat = os.fstat(sidecar.fileno())
-                rollback.callback(
-                    _remove_created_sidecar, provenance_output, sidecar_stat
-                )
+                rollback.callback(_remove_created_sidecar, sidecar_path, sidecar_stat)
                 sidecar.write(sidecar_data)
                 sidecar.write("\n")
                 sidecar.flush()
             if output_path in (None, "-"):
                 click.echo(output_data)
-            elif source is MetadataFormat.COLLECTED_SOFTWARE_METADATA:
-                _write_collected_output(
-                    Path(input_file), Path(output_path), output_data, sidecar_stat
+            elif protected_input is not None or sidecar_stat is not None:
+                _write_checked_output(
+                    protected_input, Path(output_path), output_data, sidecar_stat
                 )
             else:
                 with click.open_file(output_path, "w") as output_file:
@@ -308,13 +345,11 @@ def _remove_created_sidecar(path: Path, created: os.stat_result) -> None:
     except FileNotFoundError:
         pass
     except OSError as exc:
-        click.echo(
-            f"Could not remove the new provenance sidecar {path}: {exc}", err=True
-        )
+        click.echo(f"Could not remove the new sidecar {path}: {exc}", err=True)
 
 
-def _write_collected_output(
-    provenance: Path,
+def _write_checked_output(
+    provenance: Path | None,
     destination: Path,
     document: str,
     sidecar_stat: os.stat_result | None = None,
@@ -322,13 +357,13 @@ def _write_collected_output(
     # Open without truncation so the identity check and write use the same handle.
     with destination.open("a", encoding="utf-8") as output:
         opened = os.fstat(output.fileno())
-        if os.path.samestat(opened, provenance.stat()):
+        if provenance is not None and os.path.samestat(opened, provenance.stat()):
             raise ConversionError(
                 f"--output refers to the provenance input {provenance}. "
                 "Choose a different output file."
             )
         if sidecar_stat is not None and os.path.samestat(opened, sidecar_stat):
-            raise ConversionError("--output refers to the new provenance file.")
+            raise ConversionError("--output refers to the new sidecar file.")
         if stat.S_ISREG(opened.st_mode):
             output.truncate(0)
         output.write(document)

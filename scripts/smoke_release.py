@@ -220,12 +220,27 @@ def main() -> None:
                 "2.0",
                 "--to",
                 "codemeta",
+                "--conversion-report",
+                "conversion-report.json",
                 str(legacy_path),
             ],
             cwd=root,
             text=True,
         )
         upgraded_record = json.loads(legacy_upgrade)
+        report = json.loads(
+            (root / "conversion-report.json").read_text(encoding="utf-8")
+        )
+        if (
+            (report["source_format"], report["source_version"])
+            != ("codemeta.json", "2.0")
+            or (report["target_format"], report["target_version"])
+            != ("codemeta.json", "4.0")
+            or not report["transformations"]
+        ):
+            raise RuntimeError(
+                "Unexpected conversion report for the CodeMeta 2.0 upgrade"
+            )
         if (
             upgraded_record.get("@context") != "https://w3id.org/codemeta/4.0"
             or upgraded_record.get("continuousIntegration") != ci
