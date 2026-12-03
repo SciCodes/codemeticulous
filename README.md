@@ -60,7 +60,7 @@ guide][api] for models, validation, and collecting evidence.
 ### Validate a release or collection
 
 ```sh
-codemeticulous validate --version 3.0 codemeta.json
+codemeticulous validate --version 4.0 codemeta.json
 codemeticulous validate --version 4.0 --schema repository.schema.json \
   --discover records --summary
 ```
@@ -76,12 +76,14 @@ See [community validation profiles][profiles] for the schema and report options.
 
 ### Export a record or upgrade CodeMeta
 
-Convert a CodeMeta V3 file from the shell. `--to` selects the target format,
-and `--conversion-report` saves the findings and source data.
+Export the project's CodeMeta V4 record to DataCite JSON 4.6 and validate the
+result. The conversion report records any fields changed or omitted during export.
 
 ```sh
-codemeticulous convert --to datacite.json --output datacite.json \
-  --conversion-report conversion-report.json codemeta.json
+mkdir -p build
+codemeticulous convert --source-version 4.0 --to datacite.json --output build/datacite.json \
+  --conversion-report build/conversion-report.json codemeta.json
+codemeticulous validate build/datacite.json
 ```
 
 The CLI exports CodeMeta V3 or V4 to CFF 1.2.0, DataCite JSON 4.6, or DataCite

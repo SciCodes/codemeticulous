@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-02
+## [0.1.0] - 2026-12-03
 
 - Validate CodeMeta 3.0 and 4.0, Citation File Format 1.2.0, DataCite JSON 4.6,
   and DataCite XML 4.5, 4.6, and 4.7. CodeMeta input defaults to 3.0.
@@ -17,6 +17,8 @@
   reporting legacy terms, changes in interpretation, and conflicts.
 - Validate CodeMeta 2.0 input and upgrade it directly to 4.0, including
   DOI and Software Heritage identifier objects found in archive exports.
+- Use pydantic-codemeta 0.3.0 for versioned models and role author links.
+  CodeMeta exports retain each contributor role in order.
 - Retain issue tracker and CI links in `SoftwareMetadata` and CodeMeta exports.
   Keep source values that the shared model cannot fully represent in
   `unmapped_properties`. A failed export removes the provenance sidecar it
