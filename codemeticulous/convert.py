@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal, cast, overload
 
-from pydantic import BaseModel, JsonValue, ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import to_jsonable_python
 
 from codemeticulous.codemeta.convert import codemeta_to_software_metadata
@@ -41,7 +41,7 @@ def _direct_codemeta_upgrade(
     target: Target[ModelT],
     source_data: SourceData,
     source_version: CodeMetaVersion | None,
-) -> tuple[ConversionResult[ModelT], dict[str, JsonValue]] | None:
+) -> ConversionResult[ModelT] | None:
     if source_version is CodeMetaVersion.V2_0:
         if source_format is not MetadataFormat.CODEMETA or not isinstance(
             target, CodeMetaJsonV4
@@ -64,11 +64,11 @@ def _direct_codemeta_upgrade(
         )
     if not isinstance(source_data, Mapping):
         raise ConversionError("codemeta source data must be a mapping or CodeMetaV3")
-    result, document = migrate_codemeta_to_v4(
+    result = migrate_codemeta_to_v4(
         source_data, source_version or CodeMetaVersion.V3_0
     )
     # CodeMetaJsonV4 binds the target's model type to CodeMetaV4.
-    return cast(ConversionResult[ModelT], result), document
+    return cast(ConversionResult[ModelT], result)
 
 
 def _canonicalize(
@@ -208,7 +208,7 @@ def convert(
         source_format, target, source_data, source_version
     )
     if migrated is not None:
-        return migrated[0]
+        return migrated
     canonical = _canonicalize(source_format, source_data, source_version)
     outbound = target._convert(canonical.value)
     transformations = []

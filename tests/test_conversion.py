@@ -261,6 +261,21 @@ def test_codemeta_json_serializes_and_validates_explicit_version() -> None:
     assert json.loads(document)["@context"] == "https://w3id.org/codemeta/3.0"
 
 
+@pytest.mark.parametrize("target", [CodeMetaJson(), CodeMetaJsonV4()])
+def test_codemeta_serialization_preserves_extension_nulls(target) -> None:
+    model = target.model.model_validate(
+        {
+            "name": "Example",
+            "ex:nullable": None,
+            "author": {"@type": "Person", "name": "Example Author", "ex:nullable": None},
+        }
+    )
+    payload = json.loads(serialize(model, target))
+    assert payload == model.to_jsonld()
+    assert payload["ex:nullable"] is None
+    assert payload["author"]["ex:nullable"] is None
+
+
 def test_codemeta_doi_prefix_converts_to_valid_cff() -> None:
     source = {
         "@context": "https://w3id.org/codemeta/3.0",

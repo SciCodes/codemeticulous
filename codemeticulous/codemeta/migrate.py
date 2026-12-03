@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue, PrivateAttr, ValidationError
 from pydantic_core import to_jsonable_python
 
 from codemeticulous.codemeta.models import (
@@ -283,10 +284,38 @@ def _migrate_node(
     return node
 
 
+class _MigratedCodeMetaV4(CodeMetaV4):
+    """Keep submitted spellings for validated fields until the caller edits them."""
+
+    _original_fields: dict[str, tuple[str, JsonValue, JsonValue]] = PrivateAttr(
+        default_factory=dict
+    )
+
+    def remember_original_fields(self, document: dict[str, JsonValue]) -> None:
+        parsed = self.to_jsonld()
+        for name, original in document.items():
+            field = type(self).model_fields.get(name)
+            alias = field.alias if field and field.alias else name
+            normalized = parsed[alias]
+            if alias != name or not _same_json_value(normalized, original):
+                self._original_fields[alias] = (name, normalized, original)
+
+    def to_jsonld(self) -> dict[str, JsonValue]:
+        # Inferred nested types are model defaults, not submitted assertions.
+        document: dict[str, JsonValue] = self.model_dump(
+            mode="json", by_alias=True, exclude_unset=True, serialize_as_any=True
+        )
+        for alias, (name, normalized, original) in self._original_fields.items():
+            if alias in document and _same_json_value(document[alias], normalized):
+                del document[alias]
+                document[name] = deepcopy(original)
+        return document
+
+
 def migrate_codemeta_to_v4(
     source: Mapping[str, object],
     source_version: CodeMetaVersion,
-) -> tuple[ConversionResult[CodeMetaV4], dict[str, JsonValue]]:
+) -> ConversionResult[CodeMetaV4]:
     """Validate both versions and preserve submitted JSON values where possible."""
     if source_version is CodeMetaVersion.V2_0:
         source_model: type[CodeMetaV2] | type[CodeMetaV3] = CodeMetaV2
@@ -321,7 +350,8 @@ def migrate_codemeta_to_v4(
     issues: list[ConversionIssue] = []
     migrated = _migrate_node(document, "", issues, upgrade, node_properties)
     try:
-        value = CodeMetaV4.model_validate(migrated)
+        value = _MigratedCodeMetaV4.model_validate(migrated)
+        value.remember_original_fields(migrated)
     except ValidationError as exc:
         raise ConversionError(f"Invalid migrated CodeMeta 4.0 document: {exc}") from exc
     changes = tuple(issues)
@@ -336,7 +366,4 @@ def migrate_codemeta_to_v4(
                 source_data=source_document,
             ),
         )
-    return (
-        ConversionResult(value=value, issues=changes, transformations=transformations),
-        migrated,
-    )
+    return ConversionResult(value=value, issues=changes, transformations=transformations)

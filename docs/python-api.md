@@ -29,6 +29,10 @@ CodeMeta V4 mapping. `Cff()` selects CFF 1.2.0, `SoftwareMetadataJson()`
 selects the canonical model's version 1, and `DataCiteJson()` uses DataCite
 4.6 JSON. For XML, choose a `DataCiteVersion` when constructing `DataCiteXml`.
 Reuse the target for conversion, serialization, and validation.
+
+CodeMeta JSON targets preserve explicit nulls in extension properties,
+including extensions on nested actors.
+
 For names read from configuration, use two strings, for example
 `convert(source_format="codemeta", target="cff", source_data=data)`. This form
 accepts the CLI's source names and fixed-version target names. `"datacite"`

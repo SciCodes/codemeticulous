@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
@@ -65,6 +66,9 @@ class CodeMetaJson(Target[CodeMetaV3]):
     def _convert(self, value: SoftwareMetadata) -> ConversionResult[CodeMetaV3]:
         return software_metadata_to_codemeta(value)
 
+    def _serialize(self, value: CodeMetaV3) -> str:
+        return json.dumps(value.to_jsonld(), ensure_ascii=False, indent=2)
+
 
 @dataclass(frozen=True)
 class CodeMetaJsonV4(Target[CodeMetaV4]):
@@ -74,6 +78,9 @@ class CodeMetaJsonV4(Target[CodeMetaV4]):
 
     def _convert(self, value: SoftwareMetadata) -> ConversionResult[CodeMetaV4]:
         return software_metadata_to_codemeta_v4(value)
+
+    def _serialize(self, value: CodeMetaV4) -> str:
+        return json.dumps(value.to_jsonld(), ensure_ascii=False, indent=2)
 
 
 @dataclass(frozen=True)

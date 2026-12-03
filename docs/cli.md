@@ -135,7 +135,8 @@ API uses a `CodeMetaJsonV4()` target with the corresponding source version.
 The upgrade preserves compatible fields such as `@id`, `readme`, and
 structured programming-language entries. It reports changes in how the V4
 context interprets values, retained legacy terms, and any values lost to
-conflicts on stderr. A legacy property can remain under its fully qualified
+conflicts. The CLI prints these diagnostics on stderr. Python callers receive
+them in `result.issues`. A legacy property can remain under its fully qualified
 source-version name when V4 has no equivalent. The upgrade leaves custom extension
 values and nested nodes with their own JSON-LD context as supplied.
 Exports from CodeMeta V3 or V4 to CFF and DataCite use `SoftwareMetadata`.

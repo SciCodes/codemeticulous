@@ -5,7 +5,14 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from codemeticulous import CodeMetaJsonV4, CodeMetaVersion, MetadataFormat, convert
+from codemeticulous import (
+    CodeMetaJsonV4,
+    CodeMetaVersion,
+    MetadataFormat,
+    convert,
+    serialize,
+    validate_document,
+)
 from codemeticulous.cli import cli
 from codemeticulous.codemeta import CodeMetaV3
 from codemeticulous.codemeta.migrate import migrate_codemeta_to_v4
@@ -42,7 +49,8 @@ def test_migration_reports_tagged_context_changes(
         "funding": "Grant A",
         "softwareSuggestions": "https://example.org/optional",
     }
-    result, migrated = migrate_codemeta_to_v4(source, version)
+    result = migrate_codemeta_to_v4(source, version)
+    migrated = result.value.to_jsonld()
     expected = {**source, "@context": CONTEXT_V4}
     legacy = "https://codemeta.github.io/terms/"
     expected[legacy + "funding"] = expected.pop("funding")
@@ -244,6 +252,45 @@ def test_cli_upgrades_real_codemeta_v2_records(
     assert result.transformations[0].source_data == json.loads(original)
 
 
+@pytest.mark.parametrize(
+    ("version", "context"),
+    [(CodeMetaVersion.V2_0, CODEMETA_V2_CONTEXT), (CodeMetaVersion.V3_0, CONTEXT_V3)],
+)
+def test_cli_and_api_emit_the_same_migrated_document(tmp_path, version, context):
+    source = {
+        "@context": context,
+        "@type": "SoftwareSourceCode",
+        "name": "Tool",
+        "author": {"@id": "https://example.org/collective"},
+        "dateCreated": "20240102",
+        "description": None,
+        "fileFormat": "application/zip",
+        "extension": {"value": None},
+    }
+    path = tmp_path / "codemeta.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+    cli_result = CliRunner().invoke(
+        cli,
+        ["convert", "--source-version", version.value, "--to", "codemeta", str(path)],
+    )
+    assert cli_result.exit_code == 0, cli_result.output
+    target = CodeMetaJsonV4()
+    result = convert(MetadataFormat.CODEMETA, target, source, source_version=version)
+    artifact = serialize(result.value, target)
+    validate_document(artifact, target)
+    expected = {**source, "@context": CONTEXT_V4}
+    expected["encodingFormat"] = expected.pop("fileFormat")
+    assert json.loads(artifact) == json.loads(cli_result.stdout) == expected
+
+    result.value.name = "Edited"
+    result.value.date_created = "2025-03-04"
+    assert json.loads(serialize(result.value, target)) == {
+        **expected,
+        "name": "Edited",
+        "dateCreated": "2025-03-04",
+    }
+
+
 def test_v2_upgrade_accepts_input_model_field_names() -> None:
     source = {
         "@context": CODEMETA_V2_CONTEXT,
@@ -251,7 +298,8 @@ def test_v2_upgrade_accepts_input_model_field_names() -> None:
         "cont_integration": "https://example.org/ci",
         "embargo_date": "2025-01-01",
     }
-    _, migrated = migrate_codemeta_to_v4(source, CodeMetaVersion.V2_0)
+    result = migrate_codemeta_to_v4(source, CodeMetaVersion.V2_0)
+    migrated = result.value.to_jsonld()
     assert migrated["continuousIntegration"] == source["cont_integration"]
     assert migrated["embargoEndDate"] == source["embargo_date"]
     assert "cont_integration" not in migrated
@@ -355,7 +403,8 @@ def test_rename_conflicts_keep_existing_values_and_report_loss(
         source[iri] = occupied
     submitted = source.copy()
 
-    result, migrated = migrate_codemeta_to_v4(source, version)
+    result = migrate_codemeta_to_v4(source, version)
+    migrated = result.value.to_jsonld()
 
     assert source == submitted
     assert old not in migrated

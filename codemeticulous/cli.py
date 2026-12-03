@@ -21,7 +21,6 @@ from codemeticulous.cff.models import CitationFileFormat
 from codemeticulous.collection import CollectionSummary, FileOutcome, collection_paths
 from codemeticulous.codemeta.models import CodeMetaV2
 from codemeticulous.conversion import ConversionError, ConversionResult
-from codemeticulous.convert import _direct_codemeta_upgrade
 from codemeticulous.convert import convert as convert_metadata
 from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
 from codemeticulous.formats import (
@@ -260,12 +259,8 @@ def convert_command(
             raise ConversionError("Source metadata must be an object")
         collection = None
         input_version = CodeMetaVersion(source_version) if source_version else None
-        migrated_document = None
         result: ConversionResult[Any]
-        migrated = _direct_codemeta_upgrade(source, target, input_data, input_version)
-        if migrated is not None:
-            result, migrated_document = migrated
-        elif provenance_output is not None:
+        if provenance_output is not None:
             collection = validate_collection(input_data)
             result = convert_metadata(
                 MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collection
@@ -276,11 +271,7 @@ def convert_command(
             )
         for issue in result.issues:
             click.echo(f"{issue.path}: {issue.message}", err=True)
-        if migrated_document is not None:
-            output_data = json.dumps(
-                migrated_document, ensure_ascii=False, allow_nan=False, indent=2
-            )
-        elif version is None:
+        if version is None:
             output_data = _dump_legacy(result.value)
         else:
             output_data = serialize(result.value, target)
