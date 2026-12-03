@@ -256,7 +256,7 @@ def main() -> None:
             raise RuntimeError("CodeMeta 2.0 upgrade did not preserve archive metadata")
         if args.check_skill:
             check_skill_installation(cli, root)
-    print(f"Installed Codemeticulous {installed} passed the CLI smoke test.")
+    print(f"Installed codemeticulous {installed} passed the CLI smoke test.")
 
 
 if __name__ == "__main__":

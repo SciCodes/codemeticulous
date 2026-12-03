@@ -1,6 +1,6 @@
-# Releasing Codemeticulous
+# Releasing codemeticulous
 
-Codemeticulous releases contain a wheel and a source distribution. The
+codemeticulous releases contain a wheel and a source distribution. The
 release workflow publishes both distributions to PyPI and a CLI image to
 GitHub Container Registry from a stable GitHub Release in
 `SciCodes/codemeticulous`.
@@ -14,12 +14,12 @@ GitHub Container Registry from a stable GitHub Release in
 2. Run `uv lock`, then `uv sync --locked`.
 3. Run `make release-check check smoke-wheel`. The smoke test installs the
    checked wheel in isolation, discovers and validates a CodeMeta file using
-   a community profile and the default CodeMeta 3.0 model, then converts the
-   file to the default CodeMeta 4.0 output, CFF, and DataCite XML (4.5, 4.6,
-   and 4.7) and validates each result. It also converts the CodeMeta 4.0
-   result back to 3.0 with an explicit target version and checks the version
-   and file format. It validates a CodeMeta 2.0 record and exercises the
-   direct 2.0-to-4.0 upgrade.
+   a community profile and the default CodeMeta V3 model, then converts the
+   file to the default CodeMeta V4 output, CFF, and DataCite XML (4.5, 4.6,
+   and 4.7) and validates each result. It also converts the CodeMeta V4
+   result back to V3 with an explicit target version and checks the version
+   and file format. It validates a CodeMeta V2 record and exercises the
+   direct V2-to-V4 upgrade.
    It uses Git to create a temporary repository, installs the bundled skill
    for all supported agents, and checks the installed skill and its references.
 4. Merge the release commit to `main` and verify the test workflow passes.

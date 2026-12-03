@@ -516,7 +516,7 @@ def validate(
         elif profile_name is not None:
             checks = f"profile {profile_name!r}"
             if model is not None:
-                checks += f" and the Codemeticulous {input_version} input model"
+                checks += f" and the codemeticulous {input_version} input model"
             click.echo(f"{input_file} passed {checks}.")
         elif version is not None:
             click.echo(f"{input_file} is valid {format_name} {version} metadata.")
