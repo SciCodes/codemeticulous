@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Any, Literal
+from itertools import chain
+from typing import Any, Literal, TypeVar
 
-from pydantic import AnyUrl, BaseModel, TypeAdapter, ValidationError
+from pydantic import AnyUrl, BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic_codemeta import (
+    ComputerLanguage,
     CreativeWork,
     Organization,
     Person,
@@ -14,10 +18,16 @@ from pydantic_codemeta import (
     ScholarlyArticle,
     SoftwareSourceCode,
 )
+from pydantic_core import to_jsonable_python
 
-from codemeticulous.codemeta.models import CodeMetaV3
+from codemeticulous.codemeta.models import (
+    CODEMETA_V3_CONTEXT,
+    CODEMETA_V4_CONTEXT,
+    CodeMetaV3,
+    CodeMetaV4,
+)
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
-from codemeticulous.identifiers import doi_comparison_key, normalize_doi
+from codemeticulous.identifiers import doi_comparison_key, normalize_doi, orcid_url
 from codemeticulous.licenses import parse_license_expression
 from codemeticulous.models import (
     Agent,
@@ -47,14 +57,12 @@ UNSUPPORTED_SOURCE_FIELDS = (
     "supportingData",
     "maintainer",
     "contIntegration",
-    "continuousIntegration",
     "developmentStatus",
     "embargoDate",
     "embargoEndDate",
     "funding",
     "hasSourceCode",
     "isSourceCodeOf",
-    "issueTracker",
     "readme",
     "referencePublication",
     "review",
@@ -128,7 +136,7 @@ def _source_identifiers(
 
 
 def _metadata_identifiers(
-    data: CodeMetaV3, issues: list[ConversionIssue]
+    data: CodeMetaV3 | CodeMetaV4, issues: list[ConversionIssue]
 ) -> list[Identifier]:
     identifiers = _source_identifiers(data.identifier, "identifier", issues)
     if not data.id:
@@ -217,13 +225,19 @@ def _role_actor(
     path: str,
     issues: list[ConversionIssue],
 ) -> Person | Organization | None:
-    actor = role.author
+    try:
+        actor = role.author_link
+    except ValueError:
+        issues.append(
+            _issue(
+                path,
+                "left role unresolved because its author link is invalid or conflicting",
+            )
+        )
+        return None
     if isinstance(actor, (Person, Organization)):
-        if not _is_actor_reference(actor):
-            return actor
-        reference = actor.id
-    else:
-        reference = actor if actor is not None else role.id
+        return actor
+    reference = actor if actor is not None else role.id
 
     candidates = actors_by_id.get(reference, []) if reference is not None else []
     if len(candidates) == 1:
@@ -239,7 +253,13 @@ def _role_actor(
     return None
 
 
-def _agent(value: object, path: str, issues: list[ConversionIssue]) -> Agent | None:
+def _agent(
+    value: object,
+    path: str,
+    issues: list[ConversionIssue],
+    *,
+    linked_roles: bool = False,
+) -> Agent | None:
     if isinstance(value, str):
         issues.append(
             _issue(path, "mapped untyped agent string to an agent with unknown kind")
@@ -253,8 +273,23 @@ def _agent(value: object, path: str, issues: list[ConversionIssue]) -> Agent | N
     name = value.name or ""
     if not name:
         issues.append(_issue(f"{path}.name", "agent name is missing"))
+    mapped_fields = {"id", "type", "name", "identifier", "email", "url", "affiliation"}
+    if isinstance(value, Person):
+        mapped_fields.update(("given_name", "family_name"))
+    for field_name in sorted(value.model_fields_set - mapped_fields):
+        field = type(value).model_fields.get(field_name)
+        external_name = field.alias if field and field.alias else field_name
+        issues.append(
+            _issue(
+                f"{path}.{external_name}",
+                "omitted unmapped agent field from canonical agent",
+            )
+        )
     identifiers = _source_identifiers(value.identifier, f"{path}.identifier", issues)
-    if value.id:
+    if value.id and not (
+        linked_roles
+        and any(orcid_url(i.value, i.scheme) == value.id for i in identifiers)
+    ):
         identifiers.append(Identifier(value=value.id))
         issues.append(
             _issue(
@@ -304,9 +339,13 @@ def _actor_values(
     path: str,
     issues: list[ConversionIssue],
     include_role_agents: bool = False,
+    document_actors: dict[str, list[Person | Organization]] | None = None,
 ) -> tuple[list[Agent], list[Contribution]]:
     values = _items(value)
-    actors_by_id = _actor_index(values)
+    actors_by_id = (
+        document_actors if document_actors is not None else _actor_index(values)
+    )
+    linked_contributions: dict[str, Contribution] = {}
     agents: dict[str, Agent] = {}
     contributions: list[Contribution] = []
     role_agents: set[str] = set()
@@ -320,10 +359,20 @@ def _actor_values(
             if actor is None:
                 continue
         actor_path = f"{item_path}.author" if role is not None else item_path
-        agent = _agent(actor, actor_path, issues)
+        agent = _agent(
+            actor, actor_path, issues, linked_roles=document_actors is not None
+        )
         if agent is None:
             continue
-        key = agent.model_dump_json()
+        # Distinct source actors can have the same canonical representation.
+        source_actor = (
+            actor.model_dump(
+                mode="json", by_alias=True, exclude_unset=True, serialize_as_any=True
+            )
+            if isinstance(actor, BaseModel)
+            else actor
+        )
+        key = json.dumps(source_actor, sort_keys=True)
         has_conflicting_identity = False
         for identity in agent.identifiers:
             identifier = ((identity.scheme or "").casefold(), identity.value)
@@ -336,7 +385,20 @@ def _actor_values(
             )
         if role is not None:
             roles = [role.role_name] if role.role_name else []
-            contributions.append(Contribution(agent=agent, roles=roles))
+            # Only group roles resolved to a unique node in the V4 document.
+            linked_id = None
+            if document_actors is not None and isinstance(
+                actor, (Person, Organization)
+            ):
+                if actor.id and actors_by_id.get(actor.id) == [actor]:
+                    linked_id = actor.id
+            if linked_id is not None and linked_id in linked_contributions:
+                linked_contributions[linked_id].roles.extend(roles)
+            else:
+                contribution = Contribution(agent=agent, roles=roles)
+                contributions.append(contribution)
+                if linked_id is not None:
+                    linked_contributions[linked_id] = contribution
             role_agents.add(key)
         if role is None or include_role_agents:
             agents.setdefault(key, agent)
@@ -373,7 +435,13 @@ def _related(
     )
 
 
-_LICENSE_URL = TypeAdapter(AnyUrl)
+_URL = TypeAdapter(AnyUrl)
+_PROGRAMMING_LANGUAGE = TypeAdapter(
+    ComputerLanguage | str | list[ComputerLanguage | str]
+)
+_UNMAPPED_PROPERTIES = TypeAdapter(
+    dict[str, JsonValue], config=SoftwareMetadata.model_config
+)
 _LICENSE_DOCUMENT_FIELDS = {
     "@context",
     "@type",
@@ -422,7 +490,7 @@ def _license_from_text(value: str, path: str, issues: list[ConversionIssue]) -> 
             return License(identifier=identifiers[0])
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*:\S+", value):
         try:
-            _LICENSE_URL.validate_python(value)
+            _URL.validate_python(value)
         except ValidationError:
             issues.append(_issue(path, "invalid license URL retained as text"))
         else:
@@ -492,7 +560,9 @@ def _licenses(
 
 
 def codemeta_to_software_metadata(
-    data: CodeMetaV3,
+    data: CodeMetaV3 | CodeMetaV4,
+    *,
+    source_properties: Mapping[str, object] | None = None,
 ) -> ConversionResult[SoftwareMetadata]:
     issues: list[ConversionIssue] = []
     if data.id:
@@ -502,18 +572,44 @@ def codemeta_to_software_metadata(
                 "kept the node ID as an identifier without its JSON-LD node identity",
             )
         )
+    v4 = isinstance(data, CodeMetaV4)
+    document_actors = (
+        _actor_index(_items(data.author) + _items(data.contributor)) if v4 else None
+    )
     creators, creator_contributions = _actor_values(
-        data.author, "author", issues, include_role_agents=True
+        data.author,
+        "author",
+        issues,
+        include_role_agents=True,
+        document_actors=document_actors,
     )
     contributor_agents, contributor_contributions = _actor_values(
-        data.contributor, "contributor", issues
+        data.contributor, "contributor", issues, document_actors=document_actors
     )
     relations = []
     for field, relation in RELATIONS.items():
-        relations.extend(
-            _related(item, relation, f"{field}[{index}]", issues)
-            for index, item in enumerate(_items(_field_value(data, field)))
-        )
+        for index, item in enumerate(_items(_field_value(data, field))):
+            path = f"{field}[{index}]"
+            if v4 and field == "citation" and isinstance(item, str):
+                try:
+                    _URL.validate_python(item)
+                except ValidationError:
+                    if (doi := normalize_doi(item)) is not None:
+                        relations.append(
+                            RelatedResource(
+                                relation=relation,
+                                identifier=Identifier(value=doi, scheme="DOI"),
+                            )
+                        )
+                    else:
+                        issues.append(
+                            _issue(
+                                path,
+                                "omitted free-text citation with no canonical mapping",
+                            )
+                        )
+                    continue
+            relations.append(_related(item, relation, path, issues))
 
     category = data.application_category
     if isinstance(category, list):
@@ -535,6 +631,18 @@ def codemeta_to_software_metadata(
             )
 
     licenses, relationship, statement = _licenses(data.license, issues)
+    formats = data.encoding_format if isinstance(data, CodeMetaV4) else data.file_format
+    languages = _items(data.programming_language)
+    for index, language in enumerate(languages):
+        if isinstance(language, ComputerLanguage) and (
+            language.name is None or language.model_fields_set - {"type", "name"}
+        ):
+            issues.append(
+                _issue(
+                    f"programmingLanguage[{index}]",
+                    "retained structured language details in unmapped_properties",
+                )
+            )
 
     metadata = SoftwareMetadata(
         title=data.name,
@@ -553,29 +661,57 @@ def codemeta_to_software_metadata(
         url=_source_url(data.url, "url", issues),
         repository_code=data.code_repository,
         download_url=_source_url(data.download_url, "downloadUrl", issues),
+        issue_tracker=data.issue_tracker,
+        continuous_integration=data.continuous_integration,
         identifiers=_metadata_identifiers(data, issues),
         keywords=[str(item) for item in _items(data.keywords)],
         licenses=licenses,
         license_relationship=relationship,
         license_statement=statement,
-        programming_languages=[
-            getattr(item, "name", str(item))
-            for item in _items(data.programming_language)
-        ],
-        formats=[str(item) for item in _items(data.file_format)],
+        programming_languages=_language_names(data.programming_language),
+        formats=[str(item) for item in _items(formats)],
         sizes=[str(item) for item in _items(data.file_size)],
         release_notes=[str(item) for item in _items(data.release_notes)],
         relations=relations,
     )
-    for field in UNSUPPORTED_SOURCE_FIELDS:
+    unsupported_fields = UNSUPPORTED_SOURCE_FIELDS
+    if v4:
+        unsupported_fields += ("fileFormat",)
+    for field in unsupported_fields:
         if _field_value(data, field) is not None:
             issues.append(
-                _issue(field, "omitted CodeMeta field with no canonical mapping")
+                _issue(field, "retained CodeMeta field in unmapped_properties")
             )
     for field in sorted(data.model_extra or {}):
         if data.model_extra[field] is not None:
-            issues.append(_issue(field, "omitted unknown CodeMeta field"))
+            issues.append(
+                _issue(field, "retained unknown CodeMeta field in unmapped_properties")
+            )
+    originals = (
+        to_jsonable_python(dict(source_properties), by_alias=True)
+        if source_properties is not None
+        else data.model_dump(
+            mode="json", by_alias=True, exclude_unset=True, serialize_as_any=True
+        )
+    )
+    represented = to_jsonable_python(_codemeta_base_properties(metadata, v4=v4))
+    metadata.unmapped_properties = _UNMAPPED_PROPERTIES.validate_python(
+        {
+            name: value
+            for name, value in originals.items()
+            if value in (None, [], {})
+            or name not in represented
+            or value != represented[name]
+        }
+    )
     return ConversionResult(value=metadata, issues=tuple(issues))
+
+
+def _language_names(
+    value: ComputerLanguage | str | list[ComputerLanguage | str] | None,
+) -> list[str]:
+    names = [item if isinstance(item, str) else item.name for item in _items(value)]
+    return [name for name in names if name is not None]
 
 
 def _provider_agent(
@@ -698,10 +834,21 @@ def _provider_related(
 def software_metadata_to_codemeta(
     data: SoftwareMetadata,
 ) -> ConversionResult[CodeMetaV3]:
-    issues: list[ConversionIssue] = []
-    payload: dict[str, Any] = {
-        "@context": "https://w3id.org/codemeta/3.0",
-        "@type": "SoftwareSourceCode",
+    return _software_metadata_to_codemeta(data, CodeMetaV3)
+
+
+def software_metadata_to_codemeta_v4(
+    data: SoftwareMetadata,
+) -> ConversionResult[CodeMetaV4]:
+    return _software_metadata_to_codemeta(data, CodeMetaV4)
+
+
+_CodeMetaModel = TypeVar("_CodeMetaModel", CodeMetaV3, CodeMetaV4)
+
+
+def _codemeta_base_properties(data: SoftwareMetadata, *, v4: bool) -> dict[str, Any]:
+    format_field = "encodingFormat" if v4 else "fileFormat"
+    return {
         "name": data.title,
         "description": data.description,
         "version": data.version,
@@ -712,12 +859,71 @@ def software_metadata_to_codemeta(
         "url": data.url,
         "codeRepository": data.repository_code,
         "downloadUrl": data.download_url,
+        "issueTracker": data.issue_tracker,
+        "continuousIntegration": data.continuous_integration,
         "keywords": data.keywords,
         "programmingLanguage": data.programming_languages,
-        "fileFormat": data.formats,
+        format_field: data.formats,
         "fileSize": data.sizes[0] if data.sizes else None,
         "releaseNotes": data.release_notes,
     }
+
+
+def _role_person_ids(data: SoftwareMetadata) -> dict[int, str]:
+    """Index the canonical agent instances that can safely share a role link."""
+    owners: dict[str, Agent] = {}
+    conflicts: set[str] = set()
+    candidates: dict[int, str] = {}
+    role_ids: set[str] = set()
+    for agent, has_roles in chain(
+        ((creator, False) for creator in data.creators),
+        ((c.agent, bool(c.roles)) for c in data.contributors),
+    ):
+        ids = {url for i in agent.identifiers if (url := orcid_url(i.value, i.scheme))}
+        if len(ids) != 1 or agent.kind != "person":
+            conflicts.update(ids)
+            continue
+        url = ids.pop()
+        if owners.setdefault(url, agent) != agent:
+            conflicts.add(url)
+        candidates[id(agent)] = url
+        if has_roles:
+            role_ids.add(url)
+    eligible = role_ids - conflicts
+    return {key: url for key, url in candidates.items() if url in eligible}
+
+
+def _software_metadata_to_codemeta(
+    data: SoftwareMetadata, model: type[_CodeMetaModel]
+) -> ConversionResult[_CodeMetaModel]:
+    issues: list[ConversionIssue] = []
+    v4 = model is CodeMetaV4
+    payload = {
+        "@context": CODEMETA_V4_CONTEXT if v4 else CODEMETA_V3_CONTEXT,
+        "@type": "SoftwareSourceCode",
+        **_codemeta_base_properties(data, v4=v4),
+    }
+    original_languages = data.unmapped_properties.get("programmingLanguage")
+    if original_languages is not None:
+        try:
+            parsed_languages = _PROGRAMMING_LANGUAGE.validate_python(original_languages)
+        except ValidationError:
+            issues.append(
+                _issue(
+                    "programmingLanguage",
+                    "omitted retained language details incompatible with CodeMeta",
+                )
+            )
+        else:
+            if _language_names(parsed_languages) == data.programming_languages:
+                payload["programmingLanguage"] = original_languages
+            else:
+                issues.append(
+                    _issue(
+                        "programmingLanguage",
+                        "kept original language details in unmapped_properties because the canonical language names changed",
+                    )
+                )
     if data.publication_year:
         if data.date_released and _year(data.date_released) != data.publication_year:
             issues.append(
@@ -762,24 +968,39 @@ def software_metadata_to_codemeta(
             )
         )
 
-    payload["author"] = [
-        _provider_agent(agent, f"creators[{i}]", issues)
-        for i, agent in enumerate(data.creators)
-    ] or None
+    person_ids = _role_person_ids(data) if v4 else {}
+    defined: set[str] = set()
+    authors = []
+    for i, creator in enumerate(data.creators):
+        agent = _provider_agent(creator, f"creators[{i}]", issues)
+        person_id = person_ids.get(id(creator))
+        if person_id and isinstance(agent, Person):
+            if person_id in defined:
+                continue
+            agent.id = person_id
+            defined.add(person_id)
+        authors.append(agent)
+    payload["author"] = authors or None
     payload["contributor"] = []
     for i, contribution in enumerate(data.contributors):
         agent = _provider_agent(contribution.agent, f"contributors[{i}].agent", issues)
-        if contribution.roles:
-            payload["contributor"].append(
-                Role(author=agent, role_name=contribution.roles[0])
-            )
-            for role_index in range(1, len(contribution.roles)):
-                issues.append(
-                    _issue(
-                        f"contributors[{i}].roles[{role_index}]",
-                        "kept only the first role",
-                    )
+        person_id = person_ids.get(id(contribution.agent))
+        if person_id and isinstance(agent, Person):
+            if person_id not in defined:
+                agent.id = person_id
+                payload["contributor"].append(agent)
+                defined.add(person_id)
+            payload["contributor"].extend(
+                Role.model_validate(
+                    {"roleName": role, "schema:author": {"@id": person_id}}
                 )
+                for role in contribution.roles
+            )
+            continue
+        if contribution.roles:
+            payload["contributor"].extend(
+                Role(author=agent, role_name=role) for role in contribution.roles
+            )
         else:
             payload["contributor"].append(agent)
     payload["contributor"] = payload["contributor"] or None
@@ -826,13 +1047,25 @@ def software_metadata_to_codemeta(
     for field, values in relation_values.items():
         payload[field] = values[0] if len(values) == 1 else values
 
+    unmapped = (
+        data.unmapped_properties.keys()
+        - payload.keys()
+        - RELATIONS.keys()
+        - {"@id", "fileFormat", "encodingFormat"}
+    )
+    for name in sorted(unmapped):
+        if data.unmapped_properties[name] is not None:
+            issues.append(
+                _issue(name, "omitted CodeMeta field retained in unmapped_properties")
+            )
+
     if not data.sizes:
         payload.pop("fileSize", None)
     payload = {key: value for key, value in payload.items() if value is not None}
     try:
-        result = CodeMetaV3.model_validate(payload)
+        result = model.model_validate(payload)
     except ValidationError as exc:
-        raise ConversionError(f"Unable to construct CodeMetaV3: {exc}") from exc
+        raise ConversionError(f"Unable to construct {model.__name__}: {exc}") from exc
     return ConversionResult(value=result, issues=tuple(issues))
 
 

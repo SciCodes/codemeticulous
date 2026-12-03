@@ -1,8 +1,6 @@
 import yaml
 import json
 
-from .utils import parse_dict_dates
-
 
 class ByAliasExcludeNoneMixin:
     def dict(self, serialize=False):
@@ -26,5 +24,7 @@ class ByAliasExcludeNoneMixin:
 
     def yaml(self) -> str:
         """return a serialized yaml string representation of the object"""
-        json_dict = json.loads(self.json())
-        return yaml.dump(parse_dict_dates(json_dict), sort_keys=False)
+        return yaml.safe_dump(
+            self.model_dump(by_alias=True, exclude_none=True, mode="json"),
+            sort_keys=False,
+        )

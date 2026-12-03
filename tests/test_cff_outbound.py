@@ -220,7 +220,7 @@ def test_agent_and_license_losses_are_indexed() -> None:
         kind="organization",
         name="Team",
         identifiers=[
-            Identifier(value="https://orcid.org/1", scheme="orcid"),
+            Identifier(value="https://orcid.org/0000-0002-1825-0097", scheme="orcid"),
             Identifier(value="x"),
         ],
         affiliations=[

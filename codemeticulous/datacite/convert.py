@@ -333,6 +333,15 @@ def _software_metadata_to_datacite(
     if publication_year is None:
         raise ConversionError("DataCite requires a concrete publication year")
 
+    for path in ("issue_tracker", "continuous_integration", "unmapped_properties"):
+        if getattr(value, path):
+            issues.append(
+                _issue(
+                    path,
+                    "omitted field because DataCite conversion does not support it",
+                )
+            )
+
     descriptions = []
     if value.description:
         descriptions.append(

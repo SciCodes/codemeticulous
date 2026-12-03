@@ -101,7 +101,7 @@ def test_discovery_reports_traversal_errors_and_continues(
     monkeypatch.setattr(collection.os, "walk", walk)
     result = CliRunner().invoke(
         cli,
-        ["validate", "-f", "codemeta", "--discover", str(tmp_path), "--summary"],
+        ["validate", "--discover", str(tmp_path), "--summary"],
     )
 
     assert result.exit_code == 1

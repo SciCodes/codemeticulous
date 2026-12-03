@@ -5,6 +5,7 @@ import os
 import stat
 import traceback
 from collections.abc import Mapping
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -12,20 +13,28 @@ import click
 import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
+from jsonschema.protocols import Validator
 from pydantic import BaseModel
 from referencing.exceptions import Unresolvable
 
 from codemeticulous.cff.models import CitationFileFormat
 from codemeticulous.collection import CollectionSummary, FileOutcome, collection_paths
-from codemeticulous.conversion import ConversionError
+from codemeticulous.codemeta.models import CodeMetaV2
+from codemeticulous.conversion import ConversionError, ConversionResult
 from codemeticulous.convert import convert as convert_metadata
 from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
-from codemeticulous.formats import SOURCE_FORMATS, DataCiteVersion, MetadataFormat
+from codemeticulous.formats import (
+    SOURCE_FORMATS,
+    CodeMetaVersion,
+    DataCiteVersion,
+    MetadataFormat,
+)
 from codemeticulous.provenance import validate_collection
 from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
     Finding,
     cff_validator,
+    datacite_json_validator,
     load_cff_document,
     load_json,
     load_profile,
@@ -37,54 +46,137 @@ from codemeticulous.skills import SKILL_NAMES, install_skill
 from codemeticulous.targets import (
     MODEL_TARGETS,
     TARGET_FORMATS,
-    CodeMetaJson,
+    TARGETS_BY_VERSION,
+    DataCiteJson,
     DataCiteXml,
     Target,
 )
 
+_FORMATS_BY_FILENAME = {
+    "CITATION.cff": MetadataFormat.CFF,
+    "codemeta.json": MetadataFormat.CODEMETA,
+    "datacite.json": MetadataFormat.DATACITE_JSON,
+    "datacite.xml": MetadataFormat.DATACITE_XML,
+}
+_INPUT_FORMAT_HELP = (
+    "\b\nInput format inference uses these exact filenames (case-sensitive)\n"
+    + "\n".join(
+        f"  {filename:<15}  {fmt.value}"
+        + (" (validate only)" if fmt not in SOURCE_FORMATS.values() else "")
+        for filename, fmt in _FORMATS_BY_FILENAME.items()
+    )
+)
+_CODEMETA_INPUT_MODELS: dict[str, type[BaseModel]] = {
+    CodeMetaVersion.V2_0.value: CodeMetaV2,
+    **{
+        version: target.model
+        for version, target in TARGETS_BY_VERSION[MetadataFormat.CODEMETA].items()
+    },
+}
 
-def _parse_target(fmt: MetadataFormat, version: str | None) -> Target[Any]:
-    if fmt is MetadataFormat.DATACITE_XML:
-        if version is None:
-            raise ConversionError("--version is required for DataCite XML validation.")
-        try:
-            return DataCiteXml(DataCiteVersion(version))
-        except ValueError as exc:
-            choices = ", ".join(item.value for item in DataCiteVersion)
-            raise ConversionError(
-                f"Unsupported {fmt.value} version: {version}. Supported: {choices}"
-            ) from exc
 
-    target = MODEL_TARGETS[fmt]
-    if version is not None and version != target.version.value:
-        raise ConversionError(
-            f"Unsupported {fmt.value} version: {version}. Supported: {target.version.value}"
+def _format_and_version_help(*, validation: bool = False) -> str:
+    versions = {fmt: tuple(targets) for fmt, targets in TARGETS_BY_VERSION.items()}
+    if validation:
+        versions[MetadataFormat.CODEMETA] = tuple(_CODEMETA_INPUT_MODELS)
+    return f"{_INPUT_FORMAT_HELP}\n\n\b\nSupported schema versions\n" + "\n".join(
+        f"  {fmt.value:<18}  {', '.join(supported)}"
+        for fmt, supported in versions.items()
+    )
+
+
+def _infer_input_format(path: str, option: str) -> MetadataFormat:
+    name = Path(path).name
+    try:
+        return _FORMATS_BY_FILENAME[name]
+    except KeyError:
+        raise click.UsageError(
+            f"Cannot infer the input format from {name!r}. Specify {option}."
+        ) from None
+
+
+def _select_target(
+    fmt: MetadataFormat,
+    version: str | None,
+    *,
+    require_version: bool = False,
+    version_option: str = "--version",
+) -> Target[Any]:
+    targets = TARGETS_BY_VERSION[fmt]
+    if version is None:
+        default = MODEL_TARGETS.get(fmt)
+        if default is not None and not require_version:
+            return default
+        raise click.UsageError(
+            f"{version_option} is required for {fmt.value}. "
+            f"Supported: {', '.join(targets)}."
+        )
+    target = targets.get(version)
+    if target is None:
+        raise click.UsageError(
+            f"Unsupported {fmt.value} version: {version}. Supported: {', '.join(targets)}."
         )
     return target
 
 
 @click.group()
+@click.version_option(package_name="codemeticulous", prog_name="codemeticulous")
 def cli() -> None:
-    pass
+    """Validate and convert research software metadata."""
 
 
-@cli.command(name="convert")
-@click.option(
-    "-f", "--from", "source_format", type=click.Choice(SOURCE_FORMATS), required=True
+@cli.command(
+    name="convert",
+    epilog=_format_and_version_help(),
 )
 @click.option(
-    "-t", "--to", "target_format", type=click.Choice(TARGET_FORMATS), required=True
+    "-f",
+    "--from",
+    "source_format",
+    type=click.Choice(SOURCE_FORMATS),
+    help="Input metadata format. Overrides filename inference.",
 )
-@click.option("--version", help="Exact target schema version.")
 @click.option(
-    "-o", "--output", "output_path", type=click.Path(dir_okay=False, readable=False)
+    "-t",
+    "--to",
+    "target_format",
+    type=click.Choice(TARGET_FORMATS),
+    required=True,
+    help="Output metadata format.",
+)
+@click.option(
+    "--source-version",
+    type=click.Choice([version.value for version in CodeMetaVersion]),
+    help="CodeMeta input version. Defaults to 3.0. Use 2.0 to upgrade to 4.0.",
+)
+@click.option(
+    "--target-version",
+    "--version",
+    "version",
+    help=(
+        "Output schema version. CodeMeta-to-CodeMeta defaults to 4.0. "
+        "Required for DataCite XML and non-CodeMeta input."
+    ),
+)
+@click.option(
+    "-o",
+    "--output",
+    "output_path",
+    type=click.Path(dir_okay=False, readable=False),
+    help="Write to FILE. Omit or use '-' for stdout.",
+)
+@click.option(
+    "--conversion-report",
+    type=click.Path(dir_okay=False, path_type=Path),
+    metavar="FILE",
+    help="Write a new JSON report with format versions and transformation details for a direct conversion.",
 )
 @click.option(
     "--provenance-output",
     type=click.Path(dir_okay=False, path_type=Path),
     help="Write a new copy of the collected provenance with conversion issues appended.",
 )
-@click.option("-v", "--verbose", is_flag=True, default=False)
+@click.option("-v", "--verbose", is_flag=True, help="Show exception tracebacks.")
 @click.option(
     "--allow-unprovenanced",
     is_flag=True,
@@ -93,19 +185,43 @@ def cli() -> None:
 )
 @click.argument("input_file", type=click.Path(exists=True, dir_okay=False))
 def convert_command(
-    source_format: str,
+    source_format: str | None,
+    source_version: str | None,
     target_format: str,
     version: str | None,
     input_file: str,
     output_path: str | None,
+    conversion_report: Path | None,
     provenance_output: Path | None,
     verbose: bool,
     allow_unprovenanced: bool,
 ) -> None:
-    """Convert INPUT_FILE to an explicitly versioned target."""
+    """Convert a metadata file to another format or schema version.
 
+    CodeMeta input defaults to 3.0. When converting CodeMeta to CodeMeta,
+    output defaults to 4.0. A 3.0 to 4.0 upgrade preserves compatible source
+    properties. Use --target-version 3.0 to export CodeMeta 3.0.
+    """
+
+    if source_format is None:
+        inferred = _infer_input_format(input_file, "--from")
+        source_format = inferred.value
+        if source_format not in SOURCE_FORMATS:
+            raise click.UsageError(
+                f"{inferred.value} is supported for validation only. "
+                "For a renamed conversion input, specify --from."
+            )
     source = SOURCE_FORMATS[source_format]
     target_kind = TARGET_FORMATS[target_format]
+    if (
+        conversion_report is not None
+        and source is MetadataFormat.COLLECTED_SOFTWARE_METADATA
+    ):
+        raise click.UsageError(
+            "Use --provenance-output for collected-software-metadata input."
+        )
+    if source_version is not None and source is not MetadataFormat.CODEMETA:
+        raise click.UsageError("--source-version requires CodeMeta input.")
     if (
         provenance_output is not None
         and source is not MetadataFormat.COLLECTED_SOFTWARE_METADATA
@@ -113,74 +229,121 @@ def convert_command(
         raise click.UsageError(
             "--provenance-output requires collected-software-metadata input."
         )
-    # Only the original short option spellings enable unversioned output.
-    legacy = (
-        version is None
-        and source_format == "codemeta"
-        and target_kind is not MetadataFormat.DATACITE_XML
-        and target_format == target_kind.value.removesuffix(".json")
+    if version is None and source is target_kind is MetadataFormat.CODEMETA:
+        version = CodeMetaVersion.V4_0.value
+    target = _select_target(
+        target_kind,
+        version,
+        require_version=source is not MetadataFormat.CODEMETA,
+        version_option="--target-version",
     )
-    if version is None and not legacy:
-        raise click.UsageError("--version is required for this conversion.")
+    if source is MetadataFormat.SOFTWARE_METADATA and not allow_unprovenanced:
+        raise click.UsageError(
+            "Direct software-metadata input requires --allow-unprovenanced; "
+            "agent workflows must use collected-software-metadata"
+        )
 
     try:
+        sidecar_path = conversion_report or provenance_output
         if (
-            provenance_output is not None
+            sidecar_path is not None
             and output_path not in (None, "-")
-            and Path(output_path).resolve() == provenance_output.resolve()
+            and Path(output_path).resolve() == sidecar_path.resolve()
         ):
-            raise click.UsageError(
-                "--output and --provenance-output must be different files."
+            option = (
+                "--conversion-report" if conversion_report else "--provenance-output"
             )
-        target = _parse_target(target_kind, version)
-        if source is MetadataFormat.SOFTWARE_METADATA and not allow_unprovenanced:
-            raise ConversionError(
-                "Direct software-metadata input requires --allow-unprovenanced; "
-                "agent workflows must use collected-software-metadata"
-            )
-        input_data = load_file_autodetect(input_file)
+            raise click.UsageError(f"--output and {option} must be different files.")
+        input_data = _load_json_model_input(Path(input_file))
         if not isinstance(input_data, Mapping):
             raise ConversionError("Source metadata must be an object")
         collection = None
+        input_version = CodeMetaVersion(source_version) if source_version else None
+        result: ConversionResult[Any]
         if provenance_output is not None:
             collection = validate_collection(input_data)
             result = convert_metadata(
                 MetadataFormat.COLLECTED_SOFTWARE_METADATA, target, collection
             )
         else:
-            result = convert_metadata(source, target, input_data)
+            result = convert_metadata(
+                source, target, input_data, source_version=input_version
+            )
         for issue in result.issues:
             click.echo(f"{issue.path}: {issue.message}", err=True)
-        output_data = (
-            _dump_legacy(result.value) if legacy else serialize(result.value, target)
-        )
-        sidecar_stat = None
-        if provenance_output is not None and collection is not None:
+        if version is None and target_kind is not MetadataFormat.CFF:
+            output_data = result.value.model_dump_json(by_alias=True, exclude_none=True)
+        else:
+            output_data = serialize(result.value, target)
+        sidecar_data = None
+        if conversion_report is not None:
+            sidecar_data = json.dumps(
+                {
+                    "source_format": source.value,
+                    "source_version": source_version
+                    or MODEL_TARGETS[source].version.value,
+                    "target_format": target.name,
+                    "target_version": target.version.value,
+                    "transformations": [
+                        step.model_dump(mode="json") for step in result.transformations
+                    ],
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+                indent=2,
+            )
+        elif collection is not None:
             updated = collection.with_transformations(*result.transformations)
             sidecar_data = updated.model_dump_json(indent=2)
-            with provenance_output.open("x", encoding="utf-8") as sidecar:
+        protected_input = (
+            Path(input_file)
+            if source is MetadataFormat.COLLECTED_SOFTWARE_METADATA
+            else None
+        )
+        # Keep the sidecar's inode live until rollback has finished.
+        with ExitStack() as open_files, ExitStack() as rollback:
+            sidecar = None
+            sidecar_stat = None
+            if sidecar_path is not None and sidecar_data is not None:
+                sidecar = open_files.enter_context(
+                    sidecar_path.open("x", encoding="utf-8")
+                )
                 sidecar_stat = os.fstat(sidecar.fileno())
+                rollback.callback(_remove_created_sidecar, sidecar_path, sidecar_stat)
                 sidecar.write(sidecar_data)
                 sidecar.write("\n")
-        if output_path is None:
-            click.echo(output_data)
-        elif (
-            source is MetadataFormat.COLLECTED_SOFTWARE_METADATA and output_path != "-"
-        ):
-            _write_collected_output(
-                Path(input_file), Path(output_path), output_data, sidecar_stat
-            )
-        else:
-            with click.open_file(output_path, "w") as output_file:
-                output_file.write(output_data)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
+                sidecar.flush()
+            if output_path in (None, "-"):
+                click.echo(output_data)
+            elif protected_input is not None or sidecar_stat is not None:
+                _write_checked_output(
+                    protected_input, Path(output_path), output_data, sidecar_stat
+                )
+            else:
+                with click.open_file(output_path, "w") as output_file:
+                    output_file.write(output_data)
+            if sidecar is not None:
+                # Close errors must also trigger rollback.
+                sidecar.close()
+            rollback.pop_all()
+    except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
         if verbose:
             traceback.print_exc()
         raise click.ClickException(f"Error during conversion: {exc}") from exc
 
 
-def _write_collected_output(
-    provenance: Path,
+def _remove_created_sidecar(path: Path, created: os.stat_result) -> None:
+    try:
+        if os.path.samestat(path.lstat(), created):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        click.echo(f"Could not remove the new sidecar {path}: {exc}", err=True)
+
+
+def _write_checked_output(
+    provenance: Path | None,
     destination: Path,
     document: str,
     sidecar_stat: os.stat_result | None = None,
@@ -188,28 +351,34 @@ def _write_collected_output(
     # Open without truncation so the identity check and write use the same handle.
     with destination.open("a", encoding="utf-8") as output:
         opened = os.fstat(output.fileno())
-        if os.path.samestat(opened, provenance.stat()):
+        if provenance is not None and os.path.samestat(opened, provenance.stat()):
             raise ConversionError(
                 f"--output refers to the provenance input {provenance}. "
                 "Choose a different output file."
             )
         if sidecar_stat is not None and os.path.samestat(opened, sidecar_stat):
-            raise ConversionError("--output refers to the new provenance file.")
+            raise ConversionError("--output refers to the new sidecar file.")
         if stat.S_ISREG(opened.st_mode):
             output.truncate(0)
         output.write(document)
 
 
-@cli.command(name="validate")
+@cli.command(name="validate", epilog=_format_and_version_help(validation=True))
 @click.option(
     "-f",
     "--format",
     "format_name",
     type=click.Choice(TARGET_FORMATS),
-    required=True,
+    help="Input metadata format. Overrides filename inference.",
 )
-@click.option("--version", help="Exact schema version. Required for DataCite XML.")
-@click.option("-v", "--verbose", is_flag=True, default=False)
+@click.option(
+    "--version",
+    help=(
+        "Input schema version. CodeMeta defaults to 3.0. Required for DataCite XML. "
+        "With --schema, also check the selected CodeMeta model."
+    ),
+)
+@click.option("-v", "--verbose", is_flag=True, help="Show exception tracebacks.")
 @click.option(
     "--schema",
     "schema_path",
@@ -219,12 +388,13 @@ def _write_collected_output(
 @click.option(
     "--check-input-model",
     is_flag=True,
-    help="Also check the Codemeticulous input model when using a schema.",
+    help="Also check the selected input model. Requires --schema.",
 )
 @click.option(
     "--report",
     type=click.Choice(("text", "jsonl")),
     default="text",
+    show_default=True,
     help="Output format for validation results.",
 )
 @click.option(
@@ -232,7 +402,7 @@ def _write_collected_output(
     "roots",
     multiple=True,
     type=click.Path(exists=True, file_okay=False, readable=False, path_type=Path),
-    help="Find codemeta.json files recursively under this directory (repeatable).",
+    help="Find codemeta.json files recursively and select CodeMeta (repeatable).",
 )
 @click.option(
     "--exclude",
@@ -244,7 +414,7 @@ def _write_collected_output(
 @click.option("--summary", is_flag=True, help="Report collection totals and findings.")
 @click.argument("input_files", nargs=-1, type=click.Path(readable=False))
 def validate(
-    format_name: str,
+    format_name: str | None,
     input_files: tuple[str, ...],
     version: str | None,
     verbose: bool,
@@ -255,23 +425,48 @@ def validate(
     excludes: tuple[str, ...],
     summary: bool,
 ) -> None:
-    """Validate one or more metadata files."""
+    """Validate one or more metadata files of the same format."""
     if not input_files and not roots:
         raise click.UsageError("Provide an input file or --discover ROOT.")
-    try:
-        target = _parse_target(TARGET_FORMATS[format_name], version)
-    except ConversionError as exc:
-        raise click.UsageError(str(exc)) from exc
-    xml_version = target.version if isinstance(target, DataCiteXml) else None
-    if roots and not isinstance(target, CodeMetaJson):
+    if format_name is None:
+        formats = {_infer_input_format(path, "--format") for path in input_files}
+        if roots:
+            formats.add(MetadataFormat.CODEMETA)
+        if len(formats) > 1:
+            raise click.UsageError(
+                "Inputs have different inferred formats. Run validate separately "
+                "for each format, or specify --format if all inputs share one format."
+            )
+        fmt = formats.pop()
+        format_name = fmt.value
+    else:
+        fmt = TARGET_FORMATS[format_name]
+    xml_version = None
+    if fmt is MetadataFormat.CODEMETA:
+        input_version = version if version is not None else CodeMetaVersion.V3_0.value
+        input_model = _CODEMETA_INPUT_MODELS.get(input_version)
+        if input_model is None:
+            raise click.UsageError(
+                f"Unsupported {fmt.value} version: {input_version}. "
+                f"Supported: {', '.join(_CODEMETA_INPUT_MODELS)}."
+            )
+    else:
+        target = _select_target(fmt, version)
+        input_version = target.version.value
+        input_model = target.model
+        if isinstance(target, DataCiteXml):
+            xml_version = target.version
+    if roots and fmt is not MetadataFormat.CODEMETA:
         raise click.UsageError("--discover requires --format codemeta.")
     if excludes and not roots:
         raise click.UsageError("--exclude requires --discover.")
+    if check_input_model and schema_path is None:
+        raise click.UsageError("--check-input-model requires --schema.")
 
     profile_name = None
     validator = None
     if schema_path is not None:
-        if not isinstance(target, CodeMetaJson):
+        if fmt is not MetadataFormat.CODEMETA:
             raise click.UsageError("--schema requires --format codemeta.")
         try:
             profile_name, validator = load_profile(schema_path)
@@ -281,8 +476,10 @@ def validate(
 
     totals = CollectionSummary()
     model = None
-    if xml_version is None and (validator is None or check_input_model):
-        model = target.model
+    if xml_version is None and (
+        validator is None or check_input_model or version is not None
+    ):
+        model = input_model
 
     def discovery_error(exc: OSError) -> None:
         totals.discovery_errors += 1
@@ -312,8 +509,8 @@ def validate(
                 _print_finding(finding, profile_name)
         elif profile_name is not None:
             checks = f"profile {profile_name!r}"
-            if check_input_model:
-                checks += " and the Codemeticulous 3.0 input model"
+            if model is not None:
+                checks += f" and the codemeticulous {input_version} input model"
             click.echo(f"{input_file} passed {checks}.")
         elif version is not None:
             click.echo(f"{input_file} is valid {format_name} {version} metadata.")
@@ -348,7 +545,7 @@ def _validate_file(
         elif validator is not None:
             data = load_json(Path(path))
         else:
-            data = load_file_autodetect(path)
+            data = _load_json_model_input(Path(path))
     except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
         if verbose:
             traceback.print_exc()
@@ -356,9 +553,17 @@ def _validate_file(
         return outcome, [{"check": "input", "pointer": "", "message": str(exc)}]
 
     findings: list[Finding] = []
-    schema_validator = cff_validator() if model is CitationFileFormat else validator
+    schema_validator: Validator | None
+    if model is CitationFileFormat:
+        schema_validator = cff_validator()
+        check = "cff-schema"
+    elif model is DataCiteJson.model:
+        schema_validator = datacite_json_validator()
+        check = "datacite-schema"
+    else:
+        schema_validator = validator
+        check = "community-schema"
     if schema_validator is not None:
-        check = "cff-schema" if model is CitationFileFormat else "community-schema"
         try:
             findings.extend(
                 schema_finding(error, check)
@@ -383,7 +588,7 @@ def _validate_file(
             findings.append(
                 {"check": "input-model", "pointer": "", "message": str(exc)}
             )
-    if model is not None and model is not CitationFileFormat:
+    if model is not None and model not in (CitationFileFormat, DataCiteJson.model):
         findings.extend(model_findings(model, data))
     return ("failed" if findings else "passed"), findings
 
@@ -419,12 +624,6 @@ def _print_finding(
     click.echo(f"{indent}[{check}] {pointer}: {finding['message']}", err=True)
     for detail in finding.get("details", []):
         _print_finding(detail, profile_name, indent + "  ")
-
-
-def _dump_legacy(data: BaseModel) -> str:
-    if isinstance(data, CitationFileFormat):
-        return data.yaml()
-    return data.model_dump_json(by_alias=True, exclude_none=True)
 
 
 @cli.group(name="skill")
@@ -465,11 +664,6 @@ def install_skill_command(
         click.echo(f"Installed {name} to {destination}")
 
 
-def load_file_autodetect(file_path: str) -> object:
-    _, ext = os.path.splitext(file_path)
-    if ext.lower() == ".json":
-        return load_json(Path(file_path))
-    if ext.lower() in {".yaml", ".yml", ".cff"}:
-        with open(file_path, encoding="utf-8-sig") as file:
-            return yaml.safe_load(file)
-    raise ValueError(f"Unsupported file extension: {ext}.")
+def _load_json_model_input(path: Path) -> object:
+    # Keep accepting YAML under the suffixes recognized by earlier versions.
+    return load_json(path, allow_yaml=path.suffix.lower() in {".yaml", ".yml", ".cff"})

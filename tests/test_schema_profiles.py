@@ -139,6 +139,16 @@ def test_profile_checks_submitted_json_and_optionally_the_input_model(
     assert [item["check"] for item in version_mismatch["findings"]] == ["input-model"]
     assert version_mismatch["findings"][0]["pointer"] == "/@context"
 
+    explicit_v3 = run_profile(schema, v4, extra=("--version", "3.0"))
+    assert explicit_v3.exit_code == 1, explicit_v3.output
+    (finding,) = json.loads(explicit_v3.stdout)["findings"]
+    assert finding["check"] == "input-model"
+    assert finding["pointer"] == "/@context"
+
+    explicit_v4 = run_profile(schema, v4, extra=("--version", "4.0"))
+    assert explicit_v4.exit_code == 0, explicit_v4.output
+    assert json.loads(explicit_v4.stdout)["result"] == "pass"
+
 
 def test_boolean_schema_omits_the_missing_keyword_in_reports(tmp_path: Path) -> None:
     schema = write_json(tmp_path / "profile.json", False)

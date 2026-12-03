@@ -32,6 +32,12 @@ supporting evidence.
 Object evidence may omit default-valued members or state their defaults
 explicitly, such as a null identifier scheme or an empty list of given names.
 
+Record development links in `issue_tracker` and `continuous_integration`.
+Use `unmapped_properties` for original JSON values without a complete
+typed representation. Provide evidence at the path `unmapped_properties`
+for the entire dictionary. Source property names inside it may contain
+punctuation that canonical field paths reserve.
+
 ```python
 from codemeticulous import (
     CodeMetaJson,

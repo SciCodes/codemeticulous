@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, ClassVar, Generic, TypeVar
 
-import yaml
 from pydantic import BaseModel
 
 from codemeticulous.cff.convert import software_metadata_to_cff
 from codemeticulous.cff.models import CitationFileFormat
-from codemeticulous.codemeta.convert import software_metadata_to_codemeta
-from codemeticulous.codemeta.models import CodeMetaV3
+from codemeticulous.codemeta.convert import (
+    software_metadata_to_codemeta,
+    software_metadata_to_codemeta_v4,
+)
+from codemeticulous.codemeta.models import CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionResult
 from codemeticulous.datacite.convert import software_metadata_to_datacite
 from codemeticulous.datacite.models import DataCite
@@ -62,6 +65,22 @@ class CodeMetaJson(Target[CodeMetaV3]):
     def _convert(self, value: SoftwareMetadata) -> ConversionResult[CodeMetaV3]:
         return software_metadata_to_codemeta(value)
 
+    def _serialize(self, value: CodeMetaV3) -> str:
+        return json.dumps(value.to_jsonld(), ensure_ascii=False, indent=2)
+
+
+@dataclass(frozen=True)
+class CodeMetaJsonV4(Target[CodeMetaV4]):
+    name = MetadataFormat.CODEMETA.value
+    model = CodeMetaV4
+    version = CodeMetaVersion.V4_0
+
+    def _convert(self, value: SoftwareMetadata) -> ConversionResult[CodeMetaV4]:
+        return software_metadata_to_codemeta_v4(value)
+
+    def _serialize(self, value: CodeMetaV4) -> str:
+        return json.dumps(value.to_jsonld(), ensure_ascii=False, indent=2)
+
 
 @dataclass(frozen=True)
 class Cff(Target[CitationFileFormat]):
@@ -73,10 +92,7 @@ class Cff(Target[CitationFileFormat]):
         return software_metadata_to_cff(value)
 
     def _serialize(self, value: CitationFileFormat) -> str:
-        return yaml.safe_dump(
-            value.model_dump(by_alias=True, exclude_none=True, mode="json"),
-            sort_keys=False,
-        )
+        return value.yaml()
 
 
 class _DataCiteTarget(Target[DataCite]):
@@ -111,8 +127,13 @@ MODEL_TARGETS: dict[MetadataFormat, Target[Any]] = {
     MetadataFormat.CFF: Cff(),
     MetadataFormat.DATACITE_JSON: DataCiteJson(),
 }
-TARGET_FORMATS = {
-    name: fmt
-    for fmt in (*MODEL_TARGETS, MetadataFormat.DATACITE_XML)
-    for name in fmt.names
+TARGETS_BY_VERSION: dict[MetadataFormat, dict[str, Target[Any]]] = {
+    fmt: {target.version.value: target} for fmt, target in MODEL_TARGETS.items()
 }
+TARGETS_BY_VERSION[MetadataFormat.CODEMETA].update(
+    {CodeMetaVersion.V4_0.value: CodeMetaJsonV4()}
+)
+TARGETS_BY_VERSION[MetadataFormat.DATACITE_XML] = {
+    version.value: DataCiteXml(version) for version in DataCiteVersion
+}
+TARGET_FORMATS = {name: fmt for fmt in TARGETS_BY_VERSION for name in fmt.names}

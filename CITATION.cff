@@ -4,7 +4,17 @@ authors:
   email: sgfost@asu.edu
   family-names: Foster
   given-names: Scott
+- affiliation: Arizona State University
+  family-names: Tran
+  given-names: Kelly
+  email: kellytea@users.noreply.github.com
+- affiliation: Arizona State University
+  family-names: Lee
+  given-names: Allen
+  email: allen.lee@asu.edu
+  orcid: "https://orcid.org/0000-0002-6523-6079"
 cff-version: 1.2.0
+date-released: 2026-12-03
 keywords:
 - software metadata
 - codemeta

@@ -1,6 +1,18 @@
+import json
 from datetime import date
 
-from codemeticulous import convert, validate_collection
+import pytest
+
+from codemeticulous import (
+    CodeMetaJson,
+    CodeMetaJsonV4,
+    CodeMetaVersion,
+    MetadataFormat,
+    SoftwareMetadataJson,
+    convert,
+    serialize,
+    validate_collection,
+)
 from codemeticulous.codemeta.convert import (
     codemeta_to_software_metadata,
     software_metadata_to_codemeta,
@@ -176,12 +188,70 @@ def test_same_name_authors_survive_and_exact_duplicates_collapse() -> None:
     ]
 
 
-def test_conflicting_actor_records_keep_role_unresolved() -> None:
+def test_same_name_authors_distinguished_only_by_unmapped_fields():
+    first = {"@type": "Person", "name": "J Lee", "jobTitle": "Chief Scientist"}
+    second = {**first, "jobTitle": "Student"}
+    source = {"name": "Tool", "author": [first, second, first]}
+    target = CodeMetaJson()
+
+    result = convert(MetadataFormat.CODEMETA, target, source)
+
+    authors = json.loads(serialize(result.value, target))["author"]
+    assert authors == [{"@type": "Person", "name": "J Lee"}] * 2
+    assert {issue.path for issue in result.issues} >= {
+        "author[0].jobTitle",
+        "author[1].jobTitle",
+    }
+    assert result.transformations[0].source_data == source
+
+
+@pytest.mark.parametrize("version", [CodeMetaVersion.V3_0, CodeMetaVersion.V4_0])
+@pytest.mark.parametrize("link", ["p1", {"@id": "p1"}])
+def test_role_links_to_author_by_prefixed_reference(version, link):
+    role = {
+        "@type": "Role",
+        "@id": "role1",
+        "roleName": "Developer",
+        "schema:author": link,
+    }
+    person = {"@type": "Person", "@id": "p1", "name": "Scott Foster"}
+    source = {"name": "Tool", "author": [role, person]}
+
+    target = SoftwareMetadataJson()
+    result = convert(MetadataFormat.CODEMETA, target, source, source_version=version)
+    contributions = json.loads(serialize(result.value, target))["contributors"]
+
+    assert [(c["agent"]["name"], c["roles"]) for c in contributions] == [
+        ("Scott Foster", ["Developer"])
+    ]
+    assert not any("unresolved" in issue.message for issue in result.issues)
+
+
+@pytest.mark.parametrize("link", [[], {"@id": "p2"}])
+def test_invalid_or_conflicting_prefixed_author_does_not_assign_role(link):
+    person = {"@type": "Person", "@id": "p1", "name": "Scott"}
+    role = {
+        "@type": "Role",
+        "@id": "p1",
+        "author": "p1",
+        "schema:author": link,
+        "roleName": "Developer",
+    }
+    result = convert(
+        "codemeta", "software-metadata", {"name": "Tool", "author": [person, role]}
+    )
+
+    assert result.value.contributors == []
+    assert any("invalid or conflicting" in issue.message for issue in result.issues)
+
+
+@pytest.mark.parametrize("author_key", ["author", "schema:author"])
+def test_conflicting_actor_records_keep_role_unresolved(author_key) -> None:
     people = [
         {"@type": "Person", "@id": "p1", "name": "Ada"},
         {"@type": "Person", "@id": "p1", "name": "Grace"},
     ]
-    role = {"@type": "Role", "roleName": "maintainer", "author": {"@id": "p1"}}
+    role = {"@type": "Role", "roleName": "maintainer", author_key: {"@id": "p1"}}
     source = {"name": "Tool", "author": [*people, role]}
 
     result = convert("codemeta", "software-metadata", source)
@@ -293,7 +363,7 @@ def test_loss_issues_are_indexed_and_ordered() -> None:
         ("author[0]", "mapped untyped agent string to an agent with unknown kind"),
         ("url[1]", "kept only the first URL"),
         ("downloadUrl[1]", "kept only the first URL"),
-        ("futureField", "omitted unknown CodeMeta field"),
+        ("futureField", "retained unknown CodeMeta field in unmapped_properties"),
     ]
 
 
@@ -522,6 +592,145 @@ def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:
         )
     )
     assert conflict.issues[0].path == "publication_year"
+
+
+@pytest.mark.parametrize("target", [CodeMetaJson(), CodeMetaJsonV4()])
+def test_export_serializes_each_contributor_role_in_order(target):
+    agent = Agent(kind="person", name="Scott Foster")
+    metadata = SoftwareMetadata(
+        title="Tool",
+        contributors=[Contribution(agent=agent, roles=["Developer", "Documentation"])],
+    )
+    result = convert(MetadataFormat.SOFTWARE_METADATA, target, metadata)
+    contributors = json.loads(serialize(result.value, target))["contributor"]
+    assert [
+        (item["@type"], item["roleName"], item["author"]["name"])
+        for item in contributors
+    ] == [
+        ("Role", "Developer", "Scott Foster"),
+        ("Role", "Documentation", "Scott Foster"),
+    ]
+    assert not result.issues
+
+
+@pytest.mark.parametrize("also_creator", [False, True])
+def test_v4_orcid_role_links_round_trip(also_creator):
+    orcid = "0000-0002-1825-0097"
+    url = f"https://orcid.org/{orcid}"
+    ada = Agent(
+        kind="person",
+        name="A Lee",
+        identifiers=[Identifier(scheme="ORCID", value=orcid)],
+    )
+    other = Agent(
+        kind="person",
+        name="A Lee",
+        identifiers=[Identifier(value="https://orcid.org/0000-0002-1694-233X")],
+    )
+    metadata = SoftwareMetadata(
+        title="Tool",
+        creators=[ada] if also_creator else [],
+        contributors=[
+            Contribution(agent=ada, roles=["Developer"]),
+            Contribution(agent=other, roles=["Testing"]),
+            Contribution(agent=ada, roles=["Documentation"]),
+        ],
+    )
+    target = CodeMetaJsonV4()
+    result = convert(MetadataFormat.SOFTWARE_METADATA, target, metadata)
+    doc = json.loads(serialize(result.value, target))
+    actors = doc.get("author", []) + doc["contributor"]
+    assert [(a["@id"], a["name"]) for a in actors if a["@type"] == "Person"] == [
+        (url, "A Lee"),
+        (other.identifiers[0].value, "A Lee"),
+    ]
+    assert [a for a in actors if a["@type"] == "Role"] == [
+        {"@type": "Role", "roleName": role, "schema:author": {"@id": actor_id}}
+        for role, actor_id in [
+            ("Developer", url),
+            ("Testing", other.identifiers[0].value),
+            ("Documentation", url),
+        ]
+    ]
+    restored = convert(
+        MetadataFormat.CODEMETA,
+        SoftwareMetadataJson(),
+        doc,
+        source_version=CodeMetaVersion.V4_0,
+    )
+    assert restored.value.creators == metadata.creators
+    assert restored.value.contributors == [
+        Contribution(agent=ada, roles=["Developer", "Documentation"]),
+        Contribution(agent=other, roles=["Testing"]),
+    ]
+    assert not result.issues
+    assert not restored.issues
+
+
+@pytest.mark.parametrize(
+    "identifiers",
+    [
+        [],
+        [Identifier(scheme="ORCID", value="0000-0002-1825-0098")],
+        [Identifier(scheme="other", value="0000-0002-1825-0097")],
+        [
+            Identifier(scheme="ORCID", value="0000-0002-1825-0097"),
+            Identifier(scheme="ORCID", value="0000-0002-1694-233X"),
+        ],
+        [Identifier(scheme="ORCID", value="0000-0002-1825-0097")],
+    ],
+)
+def test_v4_same_name_contributors_without_unambiguous_identity_stay_separate(
+    identifiers,
+):
+    contributors = [
+        Contribution(
+            agent=Agent(
+                kind="person", name="A Lee", email=email, identifiers=identifiers
+            ),
+            roles=[role],
+        )
+        for email, role in [
+            ("first@example.org", "Developer"),
+            ("second@example.org", "Testing"),
+        ]
+    ]
+    metadata = SoftwareMetadata(title="Tool", contributors=contributors)
+    target = CodeMetaJsonV4()
+    doc = json.loads(
+        serialize(
+            convert(MetadataFormat.SOFTWARE_METADATA, target, metadata).value, target
+        )
+    )
+    assert [r["author"]["email"] for r in doc["contributor"]] == [
+        c.agent.email for c in contributors
+    ]
+    restored = convert(
+        MetadataFormat.CODEMETA,
+        SoftwareMetadataJson(),
+        doc,
+        source_version=CodeMetaVersion.V4_0,
+    )
+    assert restored.value.contributors == contributors
+
+
+@pytest.mark.parametrize("target", [CodeMetaJson(), CodeMetaJsonV4()])
+def test_invalid_orcid_never_becomes_a_role_link(target):
+    agent = Agent(
+        kind="person",
+        name="A Lee",
+        identifiers=[Identifier(scheme="ORCID", value="0000-0002-1825-0098")],
+    )
+    metadata = SoftwareMetadata(
+        title="Tool", contributors=[Contribution(agent=agent, roles=["Testing"])]
+    )
+    doc = json.loads(
+        serialize(
+            convert(MetadataFormat.SOFTWARE_METADATA, target, metadata).value, target
+        )
+    )
+    assert doc["contributor"][0]["author"]["name"] == "A Lee"
+    assert "@id" not in doc["contributor"][0]["author"]
 
 
 def test_revision_loss_is_reported_for_codemeta() -> None:

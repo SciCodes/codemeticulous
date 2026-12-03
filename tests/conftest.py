@@ -1,13 +1,15 @@
 import pytest
 import json
-import yaml
 from pathlib import Path
 from typing import Any, Literal
 
-from codemeticulous import Cff, CodeMetaJson, DataCiteJson
+from codemeticulous import Cff, CodeMetaJson, CodeMetaJsonV4, DataCiteJson
+
+from codemeticulous.validation import load_cff_document
 
 VALIDATION_MODELS = {
     "codemeta": CodeMetaJson.model,
+    "codemeta-4.0": CodeMetaJsonV4.model,
     "cff": Cff.model,
     "datacite": DataCiteJson.model,
 }
@@ -23,7 +25,7 @@ def load_file(file_path: Path) -> tuple[Any, Literal["json", "yaml"]]:
         if file_path.suffix in [".json", ".expected"]:
             return json.load(f), "json"
         elif file_path.suffix in [".yml", ".yaml", ".cff"]:
-            return yaml.safe_load(f), "yaml"
+            return load_cff_document(f.read()), "yaml"
         else:
             raise ValueError(f"Unsupported file format: {file_path.suffix}")
 

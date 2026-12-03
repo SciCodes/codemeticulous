@@ -7,17 +7,18 @@ fields, constrain author representations, and define controlled vocabularies.
 ## Command line
 
 ```bash
-codemeticulous validate --format codemeta \
-  --schema repository.schema.json --discover records \
+codemeticulous validate --schema repository.schema.json --discover records \
   --exclude vendor --report jsonl --summary
 ```
 
 - `--schema PATH` applies one community profile to the original JSON document.
   The profile sees submitted values and field names before any model defaults,
   coercion, or migration. This option is available for CodeMeta.
-- `--check-input-model` also runs the existing Codemeticulous CodeMeta 3.0
-  input-model check on the submitted data. A profile can target 4.0 or another
-  version by itself. Without `--schema`, CodeMeta validation uses its input model.
+- With `--schema`, use `--version 2.0`, `3.0`, or `4.0` to check both the
+  profile and the selected CodeMeta model. Use `--check-input-model` to add
+  the default V3 model check without specifying a version. A profile can
+  constrain a version on its own. Without `--schema`, CodeMeta validation
+  uses the selected model.
 - A single invocation accepts multiple input paths. It prepares the profile
   once and continues processing after individual file failures.
 
@@ -25,10 +26,12 @@ codemeticulous validate --format codemeta \
 
 Use `--discover ROOT` to find files named exactly `codemeta.json` under a
 directory, including at its root. The option is available for CodeMeta and can
-be repeated. Explicit paths run first in argument order, followed by discovery
-roots in option order. Each root is visited depth-first with sibling
-directories sorted by name. Discovery skips paths already supplied explicitly
-or found under an earlier root.
+be repeated. The CLI selects CodeMeta when you omit `--format`. Use
+`--format codemeta` if you also pass files with other names.
+Explicit paths run first in argument order, followed by discovery roots in
+option order. Each root is visited depth-first with sibling directories
+sorted by name. Discovery skips paths already supplied explicitly or found
+under an earlier root.
 
 Use repeatable `--exclude GLOB` options to skip directory subtrees. A pattern
 without a slash matches directory names at any depth. A pattern with a slash
