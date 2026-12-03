@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
+from jsonschema.exceptions import ValidationError as SchemaValidationError
 from pydantic import AnyUrl, TypeAdapter, ValidationError
 
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
@@ -28,6 +29,7 @@ from codemeticulous.datacite.models import (
     NameType,
     ResourceTypeGeneral,
 )
+from codemeticulous.datacite.schemas import datacite_json_validator
 from codemeticulous.identifiers import doi_comparison_key, normalize_doi
 from codemeticulous.models import (
     Agent,
@@ -518,7 +520,7 @@ def _software_metadata_to_datacite(
     return ConversionResult(value=result, issues=tuple(issues))
 
 
-def software_metadata_to_datacite(
+def build_datacite_model(
     value: SoftwareMetadata,
 ) -> ConversionResult[DataCite]:
     """Convert canonical software metadata to a validated DataCite record."""
@@ -529,6 +531,21 @@ def software_metadata_to_datacite(
         raise
     except ValidationError as exc:
         raise ConversionError(f"Unable to construct DataCite: {exc}") from exc
+
+
+def software_metadata_to_datacite(
+    value: SoftwareMetadata,
+) -> ConversionResult[DataCite]:
+    """Convert and validate the JSON artifact against the DataCite 4.6 schema."""
+    result = build_datacite_model(value)
+    document = result.value.model_dump(mode="json", by_alias=True, exclude_none=True)
+    try:
+        datacite_json_validator().validate(document)
+    except SchemaValidationError as exc:
+        raise ConversionError(
+            f"Invalid DataCite JSON at {exc.json_path}: {exc.message}"
+        ) from exc
+    return result
 
 
 __all__ = ["software_metadata_to_datacite"]

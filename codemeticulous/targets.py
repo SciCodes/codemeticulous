@@ -16,7 +16,10 @@ from codemeticulous.codemeta.convert import (
 )
 from codemeticulous.codemeta.models import CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionResult
-from codemeticulous.datacite.convert import software_metadata_to_datacite
+from codemeticulous.datacite.convert import (
+    build_datacite_model,
+    software_metadata_to_datacite,
+)
 from codemeticulous.datacite.models import DataCite
 from codemeticulous.datacite.xml import to_datacite_xml
 from codemeticulous.formats import (
@@ -98,14 +101,14 @@ class Cff(Target[CitationFileFormat]):
 class _DataCiteTarget(Target[DataCite]):
     model = DataCite
 
-    def _convert(self, value: SoftwareMetadata) -> ConversionResult[DataCite]:
-        return software_metadata_to_datacite(value)
-
 
 @dataclass(frozen=True)
 class DataCiteJson(_DataCiteTarget):
     name = MetadataFormat.DATACITE_JSON.value
     version = DataCiteVersion.V4_6
+
+    def _convert(self, value: SoftwareMetadata) -> ConversionResult[DataCite]:
+        return software_metadata_to_datacite(value)
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,9 @@ class DataCiteXml(_DataCiteTarget):
     def __post_init__(self) -> None:
         if not isinstance(self.version, DataCiteVersion):
             raise TypeError("DataCiteXml version must be a DataCiteVersion")
+
+    def _convert(self, value: SoftwareMetadata) -> ConversionResult[DataCite]:
+        return build_datacite_model(value)
 
     def _serialize(self, value: DataCite) -> str:
         return to_datacite_xml(value, self.version)

@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
-from functools import cache
-from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Never, NotRequired, TypedDict
 
 import yaml
 from jsonschema import (
-    Draft201909Validator,
     Draft202012Validator,
     FormatChecker,
 )
@@ -19,6 +16,9 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012, Schema
 
 from codemeticulous.cff.schema import cff_validator as cff_validator
+from codemeticulous.datacite.schemas import (
+    datacite_json_validator as datacite_json_validator,
+)
 from codemeticulous.datacite.xml import validate_datacite_xml
 from codemeticulous.targets import Cff, DataCiteJson, DataCiteXml, ModelT, Target
 
@@ -168,16 +168,6 @@ def load_cff_document(document: str | bytes | Mapping[str, object]) -> object:
         # Mappings from safe_load may already contain Python dates, even in references.
         document = yaml.safe_dump(dict(document))
     return yaml.load(document, Loader=_CffLoader)
-
-
-@cache
-def datacite_json_validator() -> Draft201909Validator:
-    resource = files("codemeticulous.datacite.schemas").joinpath("4.6", "schema.json")
-    return Draft201909Validator(
-        json.loads(resource.read_text(encoding="utf-8")),
-        format_checker=FormatChecker(formats=("uri",)),
-        registry=Registry(),
-    )
 
 
 def validate_document(

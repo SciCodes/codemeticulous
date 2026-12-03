@@ -46,8 +46,8 @@ selects DataCite JSON. Unknown names and mixed string/typed arguments raise
 `ConversionError` before metadata processing. Use the typed form for DataCite XML.
 
 Source validation and target model construction failures raise `ConversionError`.
-CFF conversion also raises `ConversionError` if the generated document fails
-the bundled CFF schema. A successful conversion can still return warnings
+CFF and DataCite JSON conversion also raise `ConversionError` if the generated
+document fails the bundled target schema. A successful conversion can still return warnings
 in `result.issues`.
 
 When converting CodeMeta to CFF or DataCite, codemeticulous uses the DOI in

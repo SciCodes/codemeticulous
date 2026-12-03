@@ -11,6 +11,7 @@ import codemeticulous.skills as skills
 from codemeticulous import (
     Cff,
     ConversionError,
+    CodeMetaVersion,
     DataCiteJson,
     MetadataFormat,
     convert,
@@ -939,6 +940,45 @@ def test_cli_validates_datacite_47_resource_type_by_version(
         assert result.exit_code == 1, result.output
         assert "resourceTypeGeneral" in result.stderr
         assert "Poster" in result.stderr
+
+
+def test_datacite_export_rejects_duplicate_keywords_before_writing(tmp_path):
+    source = json.loads(
+        (Path(__file__).resolve().parents[1] / "codemeta.json").read_text()
+    )
+    source["keywords"].append(source["keywords"][0])
+    with pytest.raises(ConversionError, match="subjects.*non-unique"):
+        convert(
+            MetadataFormat.CODEMETA,
+            DataCiteJson(),
+            source,
+            source_version=CodeMetaVersion.V4_0,
+        )
+
+    input_path = tmp_path / "codemeta.json"
+    input_path.write_text(json.dumps(source))
+    output = tmp_path / "datacite.json"
+    output.write_text("previous export")
+    report = tmp_path / "report.json"
+    result = CliRunner().invoke(
+        cli,
+        [
+            "convert",
+            "--source-version",
+            "4.0",
+            "--to",
+            "datacite.json",
+            "--output",
+            str(output),
+            "--conversion-report",
+            str(report),
+            str(input_path),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "subjects" in result.stderr and "non-unique" in result.stderr
+    assert output.read_text() == "previous export"
+    assert not report.exists()
 
 
 @pytest.mark.parametrize(
