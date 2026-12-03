@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Mapping
 from datetime import date, datetime
+from itertools import chain
 from typing import Any, Literal, TypeVar
 
 from pydantic import AnyUrl, BaseModel, JsonValue, TypeAdapter, ValidationError
@@ -26,7 +27,7 @@ from codemeticulous.codemeta.models import (
     CodeMetaV4,
 )
 from codemeticulous.conversion import ConversionError, ConversionIssue, ConversionResult
-from codemeticulous.identifiers import doi_comparison_key, normalize_doi
+from codemeticulous.identifiers import doi_comparison_key, normalize_doi, orcid_url
 from codemeticulous.licenses import parse_license_expression
 from codemeticulous.models import (
     Agent,
@@ -252,7 +253,13 @@ def _role_actor(
     return None
 
 
-def _agent(value: object, path: str, issues: list[ConversionIssue]) -> Agent | None:
+def _agent(
+    value: object,
+    path: str,
+    issues: list[ConversionIssue],
+    *,
+    linked_roles: bool = False,
+) -> Agent | None:
     if isinstance(value, str):
         issues.append(
             _issue(path, "mapped untyped agent string to an agent with unknown kind")
@@ -279,7 +286,10 @@ def _agent(value: object, path: str, issues: list[ConversionIssue]) -> Agent | N
             )
         )
     identifiers = _source_identifiers(value.identifier, f"{path}.identifier", issues)
-    if value.id:
+    if value.id and not (
+        linked_roles
+        and any(orcid_url(i.value, i.scheme) == value.id for i in identifiers)
+    ):
         identifiers.append(Identifier(value=value.id))
         issues.append(
             _issue(
@@ -329,9 +339,13 @@ def _actor_values(
     path: str,
     issues: list[ConversionIssue],
     include_role_agents: bool = False,
+    document_actors: dict[str, list[Person | Organization]] | None = None,
 ) -> tuple[list[Agent], list[Contribution]]:
     values = _items(value)
-    actors_by_id = _actor_index(values)
+    actors_by_id = (
+        document_actors if document_actors is not None else _actor_index(values)
+    )
+    linked_contributions: dict[str, Contribution] = {}
     agents: dict[str, Agent] = {}
     contributions: list[Contribution] = []
     role_agents: set[str] = set()
@@ -345,7 +359,9 @@ def _actor_values(
             if actor is None:
                 continue
         actor_path = f"{item_path}.author" if role is not None else item_path
-        agent = _agent(actor, actor_path, issues)
+        agent = _agent(
+            actor, actor_path, issues, linked_roles=document_actors is not None
+        )
         if agent is None:
             continue
         # Distinct source actors can have the same canonical representation.
@@ -369,7 +385,20 @@ def _actor_values(
             )
         if role is not None:
             roles = [role.role_name] if role.role_name else []
-            contributions.append(Contribution(agent=agent, roles=roles))
+            # Only group roles resolved to a unique node in the V4 document.
+            linked_id = None
+            if document_actors is not None and isinstance(
+                actor, (Person, Organization)
+            ):
+                if actor.id and actors_by_id.get(actor.id) == [actor]:
+                    linked_id = actor.id
+            if linked_id is not None and linked_id in linked_contributions:
+                linked_contributions[linked_id].roles.extend(roles)
+            else:
+                contribution = Contribution(agent=agent, roles=roles)
+                contributions.append(contribution)
+                if linked_id is not None:
+                    linked_contributions[linked_id] = contribution
             role_agents.add(key)
         if role is None or include_role_agents:
             agents.setdefault(key, agent)
@@ -543,13 +572,20 @@ def codemeta_to_software_metadata(
                 "kept the node ID as an identifier without its JSON-LD node identity",
             )
         )
+    v4 = isinstance(data, CodeMetaV4)
+    document_actors = (
+        _actor_index(_items(data.author) + _items(data.contributor)) if v4 else None
+    )
     creators, creator_contributions = _actor_values(
-        data.author, "author", issues, include_role_agents=True
+        data.author,
+        "author",
+        issues,
+        include_role_agents=True,
+        document_actors=document_actors,
     )
     contributor_agents, contributor_contributions = _actor_values(
-        data.contributor, "contributor", issues
+        data.contributor, "contributor", issues, document_actors=document_actors
     )
-    v4 = isinstance(data, CodeMetaV4)
     relations = []
     for field, relation in RELATIONS.items():
         for index, item in enumerate(_items(_field_value(data, field))):
@@ -833,6 +869,30 @@ def _codemeta_base_properties(data: SoftwareMetadata, *, v4: bool) -> dict[str, 
     }
 
 
+def _role_person_ids(data: SoftwareMetadata) -> dict[int, str]:
+    """Index the canonical agent instances that can safely share a role link."""
+    owners: dict[str, Agent] = {}
+    conflicts: set[str] = set()
+    candidates: dict[int, str] = {}
+    role_ids: set[str] = set()
+    for agent, has_roles in chain(
+        ((creator, False) for creator in data.creators),
+        ((c.agent, bool(c.roles)) for c in data.contributors),
+    ):
+        ids = {url for i in agent.identifiers if (url := orcid_url(i.value, i.scheme))}
+        if len(ids) != 1 or agent.kind != "person":
+            conflicts.update(ids)
+            continue
+        url = ids.pop()
+        if owners.setdefault(url, agent) != agent:
+            conflicts.add(url)
+        candidates[id(agent)] = url
+        if has_roles:
+            role_ids.add(url)
+    eligible = role_ids - conflicts
+    return {key: url for key, url in candidates.items() if url in eligible}
+
+
 def _software_metadata_to_codemeta(
     data: SoftwareMetadata, model: type[_CodeMetaModel]
 ) -> ConversionResult[_CodeMetaModel]:
@@ -908,13 +968,35 @@ def _software_metadata_to_codemeta(
             )
         )
 
-    payload["author"] = [
-        _provider_agent(agent, f"creators[{i}]", issues)
-        for i, agent in enumerate(data.creators)
-    ] or None
+    person_ids = _role_person_ids(data) if v4 else {}
+    defined: set[str] = set()
+    authors = []
+    for i, creator in enumerate(data.creators):
+        agent = _provider_agent(creator, f"creators[{i}]", issues)
+        person_id = person_ids.get(id(creator))
+        if person_id and isinstance(agent, Person):
+            if person_id in defined:
+                continue
+            agent.id = person_id
+            defined.add(person_id)
+        authors.append(agent)
+    payload["author"] = authors or None
     payload["contributor"] = []
     for i, contribution in enumerate(data.contributors):
         agent = _provider_agent(contribution.agent, f"contributors[{i}].agent", issues)
+        person_id = person_ids.get(id(contribution.agent))
+        if person_id and isinstance(agent, Person):
+            if person_id not in defined:
+                agent.id = person_id
+                payload["contributor"].append(agent)
+                defined.add(person_id)
+            payload["contributor"].extend(
+                Role.model_validate(
+                    {"roleName": role, "schema:author": {"@id": person_id}}
+                )
+                for role in contribution.roles
+            )
+            continue
         if contribution.roles:
             payload["contributor"].extend(
                 Role(author=agent, role_name=role) for role in contribution.roles

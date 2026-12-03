@@ -18,7 +18,8 @@
 - Validate CodeMeta 2.0 input and upgrade it directly to 4.0, including
   DOI and Software Heritage identifier objects found in archive exports.
 - Use pydantic-codemeta 0.3.0 for versioned models and role author links.
-  CodeMeta exports retain each contributor role in order.
+  CodeMeta exports retain each contributor role in order. V4 links roles to
+  one person record when the contributors supply an unambiguous ORCID.
 - Retain issue tracker and CI links in `SoftwareMetadata` and CodeMeta exports.
   Keep source values that the shared model cannot fully represent in
   `unmapped_properties`. A failed export removes the provenance sidecar it
