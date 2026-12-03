@@ -1,8 +1,14 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-slim AS python-base
+
+# Image versions used by local, CI, and release builds.
+ARG PYTHON_IMAGE=python:3.13-slim
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.10
+
+FROM ${UV_IMAGE} AS uv-bin
+FROM ${PYTHON_IMAGE} AS python-base
 
 FROM python-base AS build
-COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /usr/local/bin/uv
+COPY --from=uv-bin /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never
@@ -23,7 +29,8 @@ ENV PATH="/opt/venv/bin:${PATH}" \
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /work
 USER 65532:65532
-RUN --mount=type=bind,from=build,source=/build/smoke_release.py,target=/tmp/smoke_release.py \
+RUN --network=none \
+    --mount=type=bind,from=build,source=/build/smoke_release.py,target=/tmp/smoke_release.py \
     --mount=type=bind,from=build,source=/build/pyproject.toml,target=/tmp/pyproject.toml \
     python /tmp/smoke_release.py "$(python -c 'import tomllib; print(tomllib.load(open("/tmp/pyproject.toml", "rb"))["project"]["version"])')"
 ENTRYPOINT ["codemeticulous"]

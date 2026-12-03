@@ -67,8 +67,9 @@ project's Publishing settings if the project already exists.
    release metadata, tests and builds the distributions, and transfers those
    exact files to the PyPI job. The production job uses GitHub OIDC through the
    `pypi` environment. The independent container job builds and smoke-tests
-   the CLI image for Linux AMD64 and ARM64 before pushing it with the workflow
-   token. GitHub prereleases run the package build only.
+   the CLI image for Linux AMD64 and ARM64. The smoke test runs offline, and
+   BuildKit pushes the image to GHCR with an SBOM for each platform. GitHub
+   prereleases run the package build only.
 3. Check that PyPI lists both distributions and run `codemeticulous --help`
    from a fresh installation. After the first container push, set the GHCR
    package visibility to public for anonymous pulls. Verify the versioned image
@@ -77,3 +78,32 @@ project's Publishing settings if the project already exists.
 
 GHCR publishes the exact version tag, a major-minor tag, and `latest` for
 stable releases. Use the exact version tag when repeatable CLI behavior matters.
+
+The `PYTHON_IMAGE` and `UV_IMAGE` arguments at the top of the Dockerfile set the
+image references for local, CI, and release builds. Check them when preparing a
+release. Use `docker build --pull .` to test with the current images for those
+tags. An upstream security fix reaches GHCR users after we build and publish a
+new CLI image and they pull it.
+
+## Verify the container SBOMs
+
+After publication, use Docker Buildx and `jq` to check both SPDX inventories
+on GHCR. Substitute the exact release version or use the published image digest.
+
+```bash
+(
+  set -e -o pipefail
+  image=ghcr.io/scicodes/codemeticulous:0.1.0
+  for platform in linux/amd64 linux/arm64; do
+    printf '%s\n' "$platform"
+    docker buildx imagetools inspect "$image" \
+      --format "{{ json (index .SBOM \"$platform\").SPDX }}" |
+      jq -e 'any(.packages[]; .name == "codemeticulous") and
+             any(.packages[]; .name == "lxml") and
+             any(.packages[]; .name == "base-files")'
+  done
+)
+```
+
+Expect `true` for each platform. The inventory covers the final image,
+including its Python and OS packages.
