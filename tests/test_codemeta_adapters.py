@@ -7,6 +7,7 @@ from codemeticulous import (
     CodeMetaJson,
     CodeMetaJsonV4,
     CodeMetaVersion,
+    DataCiteJson,
     MetadataFormat,
     SoftwareMetadataJson,
     convert,
@@ -525,6 +526,54 @@ def test_codemeta_round_trip_preserves_multiple_person_affiliations() -> None:
     assert result.value.to_jsonld()["author"][0]["affiliation"] == (
         source.to_jsonld()["author"]["affiliation"]
     )
+
+
+@pytest.mark.parametrize(
+    "version, target",
+    [(CodeMetaVersion.V3_0, CodeMetaJson()), (CodeMetaVersion.V4_0, CodeMetaJsonV4())],
+)
+def test_requirement_text_and_urls_survive_only_where_representable(version, target):
+    text = "Python >=3.11"
+    url = "https://example.org/dependency"
+    source = {
+        "name": "Tool",
+        "softwareRequirements": [text, url],
+        "author": {"@type": "Person", "name": "Ada"},
+        "publisher": {"@type": "Organization", "name": "Lab"},
+        "datePublished": "2026-12-03",
+    }
+    canonical = convert("codemeta", "software-metadata", source, source_version=version)
+    assert canonical.value.relations == [
+        RelatedResource(relation="requires", title=text),
+        RelatedResource(relation="requires", url=url),
+    ]
+    restored = convert(MetadataFormat.SOFTWARE_METADATA, target, canonical.value)
+    assert json.loads(serialize(restored.value, target))["softwareRequirements"] == [
+        text,
+        url,
+    ]
+    assert not restored.issues
+
+    exported = convert(
+        MetadataFormat.CODEMETA, DataCiteJson(), source, source_version=version
+    )
+    assert json.loads(serialize(exported.value, DataCiteJson()))[
+        "relatedIdentifiers"
+    ] == [
+        {
+            "relationType": "Requires",
+            "relatedIdentifier": url,
+            "relatedIdentifierType": "URL",
+        }
+    ]
+    assert [
+        (i.path, i.message) for i in exported.issues if i.path.startswith("relations")
+    ] == [
+        (
+            "relations[0].identifier",
+            "omitted relation because DataCite requires a related identifier",
+        )
+    ]
 
 
 def test_relations_use_neutral_names_and_preserve_resource_types() -> None:

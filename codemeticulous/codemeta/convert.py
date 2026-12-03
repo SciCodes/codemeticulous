@@ -454,6 +454,11 @@ def _related(
     value: Any, relation: str, path: str, issues: list[ConversionIssue]
 ) -> RelatedResource:
     if isinstance(value, str):
+        if relation == "requires":
+            try:
+                _URL.validate_python(value, strict=True)
+            except ValidationError:
+                return RelatedResource(relation=relation, title=value)
         return RelatedResource(relation=relation, url=value)
     if not isinstance(value, CreativeWork):
         raise ConversionError(f"Unsupported related resource at {path}")
@@ -819,11 +824,11 @@ def _provider_related(
     resource: RelatedResource, field: str, path: str, issues: list[ConversionIssue]
 ) -> CreativeWork | str | None:
     resource_type = resource.resource_type
-    has_details = any(
-        (resource.identifier, resource.title, resource_type, resource.creators)
-    )
-    if resource.url and not has_details:
-        return resource.url
+    if not (resource.identifier or resource_type or resource.creators):
+        if resource.url and not resource.title:
+            return resource.url
+        if field == "softwareRequirements" and resource.title and not resource.url:
+            return resource.title
 
     accepts_type = field != "softwareRequirements" or resource_type in (
         None,
