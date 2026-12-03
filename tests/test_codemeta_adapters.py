@@ -1,6 +1,13 @@
+import json
 from datetime import date
 
-from codemeticulous import convert, validate_collection
+from codemeticulous import (
+    CodeMetaJson,
+    MetadataFormat,
+    convert,
+    serialize,
+    validate_collection,
+)
 from codemeticulous.codemeta.convert import (
     codemeta_to_software_metadata,
     software_metadata_to_codemeta,
@@ -174,6 +181,23 @@ def test_same_name_authors_survive_and_exact_duplicates_collapse() -> None:
         "first@example.org",
         "second@example.org",
     ]
+
+
+def test_same_name_authors_distinguished_only_by_unmapped_fields():
+    first = {"@type": "Person", "name": "J Lee", "jobTitle": "Chief Scientist"}
+    second = {**first, "jobTitle": "Student"}
+    source = {"name": "Tool", "author": [first, second, first]}
+    target = CodeMetaJson()
+
+    result = convert(MetadataFormat.CODEMETA, target, source)
+
+    authors = json.loads(serialize(result.value, target))["author"]
+    assert authors == [{"@type": "Person", "name": "J Lee"}] * 2
+    assert {issue.path for issue in result.issues} >= {
+        "author[0].jobTitle",
+        "author[1].jobTitle",
+    }
+    assert result.transformations[0].source_data == source
 
 
 def test_conflicting_actor_records_keep_role_unresolved() -> None:

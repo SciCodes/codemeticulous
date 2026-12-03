@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from datetime import date, datetime
@@ -254,6 +255,18 @@ def _agent(value: object, path: str, issues: list[ConversionIssue]) -> Agent | N
     name = value.name or ""
     if not name:
         issues.append(_issue(f"{path}.name", "agent name is missing"))
+    mapped_fields = {"id", "type", "name", "identifier", "email", "url", "affiliation"}
+    if isinstance(value, Person):
+        mapped_fields.update(("given_name", "family_name"))
+    for field_name in sorted(value.model_fields_set - mapped_fields):
+        field = type(value).model_fields.get(field_name)
+        external_name = field.alias if field and field.alias else field_name
+        issues.append(
+            _issue(
+                f"{path}.{external_name}",
+                "omitted unmapped agent field from canonical agent",
+            )
+        )
     identifiers = _source_identifiers(value.identifier, f"{path}.identifier", issues)
     if value.id:
         identifiers.append(Identifier(value=value.id))
@@ -324,7 +337,15 @@ def _actor_values(
         agent = _agent(actor, actor_path, issues)
         if agent is None:
             continue
-        key = agent.model_dump_json()
+        # Distinct source actors can have the same canonical representation.
+        source_actor = (
+            actor.model_dump(
+                mode="json", by_alias=True, exclude_unset=True, serialize_as_any=True
+            )
+            if isinstance(actor, BaseModel)
+            else actor
+        )
+        key = json.dumps(source_actor, sort_keys=True)
         has_conflicting_identity = False
         for identity in agent.identifiers:
             identifier = ((identity.scheme or "").casefold(), identity.value)
