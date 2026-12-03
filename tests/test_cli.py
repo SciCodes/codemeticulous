@@ -1284,13 +1284,13 @@ def test_skill_rollback_preserves_a_replaced_install(
     second = repository / ".claude/skills" / name
     publish = skills._rename_noreplace
 
-    def replace_first_before_second_publish(source: Path, destination: Path) -> None:
-        if destination == second:
+    def replace_first_before_second_publish(src, name, dst, target) -> None:
+        if dst.path / target == second:
             first.rename(tmp_path / "initial-install")
             first.mkdir()
             (first / "marker").write_bytes(b"replacement")
             second.mkdir()
-        publish(source, destination)
+        publish(src, name, dst, target)
 
     monkeypatch.setattr(
         skills, "_rename_noreplace", replace_first_before_second_publish
@@ -1384,10 +1384,10 @@ def test_skill_force_install_rejects_the_checkout_root(
     (repository / ".agents/skills").symlink_to(tmp_path, target_is_directory=True)
     monkeypatch.chdir(repository)
 
-    def unexpected_rename(source: Path, target: Path) -> Path:
-        pytest.fail(f"unexpected rename during preflight: {source} to {target}")
+    def unexpected_rename(*args):
+        pytest.fail("unexpected rename during preflight")
 
-    monkeypatch.setattr(Path, "rename", unexpected_rename)
+    monkeypatch.setattr(skills, "_rename", unexpected_rename)
     result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
 
     assert result.exit_code == 1, result.output
@@ -1416,7 +1416,7 @@ def test_skill_force_install_rejects_a_redirect_inside_the_checkout(
     def unexpected_staging(*args, **kwargs):
         pytest.fail("unexpected staging outside the expected skill directory")
 
-    monkeypatch.setattr(skills, "mkdtemp", unexpected_staging)
+    monkeypatch.setattr(skills, "_copy_resource_tree", unexpected_staging)
     result = CliRunner().invoke(cli, ["skill", "install", name, "--force"])
 
     assert result.exit_code == 1, result.output
@@ -1453,14 +1453,14 @@ def test_skill_install_restores_previous_copies_if_replacement_fails(
         path = repository / directory / "skills/research-software-metadata/SKILL.md"
         path.write_text(directory, encoding="utf-8")
 
-    rename = Path.rename
+    rename = skills._rename
 
-    def fail_claude_replacement(source: Path, target: Path) -> Path:
-        if source.name == "new" and target.parent.parent.name == ".claude":
+    def fail_claude_replacement(src, name, dst, target) -> None:
+        if name == "new" and dst.path.parent.name == ".claude":
             raise OSError("replacement failed")
-        return rename(source, target)
+        rename(src, name, dst, target)
 
-    monkeypatch.setattr(Path, "rename", fail_claude_replacement)
+    monkeypatch.setattr(skills, "_rename", fail_claude_replacement)
     result = runner.invoke(cli, [*args, "--force"])
 
     assert result.exit_code == 1
@@ -1468,3 +1468,47 @@ def test_skill_install_restores_previous_copies_if_replacement_fails(
     for directory in (".agents", ".claude"):
         path = repository / directory / "skills/research-software-metadata/SKILL.md"
         assert path.read_text(encoding="utf-8") == directory
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_skill_install_keeps_publication_bound_to_verified_parent(
+    tmp_path, monkeypatch, force
+):
+    repository = _git_repository(tmp_path / "repository")
+    monkeypatch.chdir(repository)
+    parent = repository / ".agents/skills"
+    original = repository / ".agents/original-skills"
+    name = "research-software-metadata"
+    previous = parent / name / "previous.txt"
+    if force:
+        previous.parent.mkdir(parents=True)
+        previous.write_text("keep", encoding="utf-8")
+    publish_method = "_rename" if force else "_rename_noreplace"
+    publish = getattr(skills, publish_method)
+
+    def change_parent_at_publication(src, entry, dst, target):
+        if entry == "new" and target == name:
+            if os.name == "nt":
+                with pytest.raises(PermissionError):
+                    parent.rename(original)
+            else:
+                parent.rename(original)
+                parent.mkdir()
+        publish(src, entry, dst, target)
+        if os.name != "nt" and entry == "new" and target == name:
+            assert (original / name / "SKILL.md").is_file()
+            assert list(parent.iterdir()) == []
+
+    monkeypatch.setattr(skills, publish_method, change_parent_at_publication)
+    if os.name == "nt":
+        assert skills.install_skill(name, force=force) == [parent / name]
+        assert (parent / name / "SKILL.md").is_file()
+    else:
+        with pytest.raises(ValueError, match="parent changed"):
+            skills.install_skill(name, force=force)
+        assert list(parent.iterdir()) == []
+        if force:
+            assert list(original.iterdir()) == [original / name]
+            assert (original / name / previous.name).read_text() == "keep"
+        else:
+            assert list(original.iterdir()) == []
