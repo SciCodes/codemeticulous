@@ -5,6 +5,7 @@ import pytest
 
 from codemeticulous import (
     CodeMetaJson,
+    CodeMetaJsonV4,
     CodeMetaVersion,
     MetadataFormat,
     SoftwareMetadataJson,
@@ -591,6 +592,25 @@ def test_year_only_is_not_fabricated_and_conflicts_are_reported() -> None:
         )
     )
     assert conflict.issues[0].path == "publication_year"
+
+
+@pytest.mark.parametrize("target", [CodeMetaJson(), CodeMetaJsonV4()])
+def test_export_serializes_each_contributor_role_in_order(target):
+    agent = Agent(kind="person", name="Scott Foster")
+    metadata = SoftwareMetadata(
+        title="Tool",
+        contributors=[Contribution(agent=agent, roles=["Developer", "Documentation"])],
+    )
+    result = convert(MetadataFormat.SOFTWARE_METADATA, target, metadata)
+    contributors = json.loads(serialize(result.value, target))["contributor"]
+    assert [
+        (item["@type"], item["roleName"], item["author"]["name"])
+        for item in contributors
+    ] == [
+        ("Role", "Developer", "Scott Foster"),
+        ("Role", "Documentation", "Scott Foster"),
+    ]
+    assert not result.issues
 
 
 def test_revision_loss_is_reported_for_codemeta() -> None:

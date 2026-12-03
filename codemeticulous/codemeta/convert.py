@@ -916,16 +916,9 @@ def _software_metadata_to_codemeta(
     for i, contribution in enumerate(data.contributors):
         agent = _provider_agent(contribution.agent, f"contributors[{i}].agent", issues)
         if contribution.roles:
-            payload["contributor"].append(
-                Role(author=agent, role_name=contribution.roles[0])
+            payload["contributor"].extend(
+                Role(author=agent, role_name=role) for role in contribution.roles
             )
-            for role_index in range(1, len(contribution.roles)):
-                issues.append(
-                    _issue(
-                        f"contributors[{i}].roles[{role_index}]",
-                        "kept only the first role",
-                    )
-                )
         else:
             payload["contributor"].append(agent)
     payload["contributor"] = payload["contributor"] or None
