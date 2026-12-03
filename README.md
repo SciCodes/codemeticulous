@@ -13,7 +13,8 @@ collected-software-metadata -/                    -> cff
 
 CodeMeta 3.0 and 4.0, canonical `SoftwareMetadata` version 1, and the
 provenance-bearing `CollectedSoftwareMetadata` contract are supported inputs.
-Targets include both CodeMeta versions, CFF 1.2.0, DataCite JSON 4.6, and
+CodeMeta 2.0 input supports validation and direct migration to 4.0.
+Targets include CodeMeta 3.0 and 4.0, CFF 1.2.0, DataCite JSON 4.6, and
 DataCite XML 4.5, 4.6, or 4.7.
 Versioned DataCite XML output is validated offline against the requested XSD.
 CLI conversions from CodeMeta can omit the target version for formats with a
@@ -24,7 +25,7 @@ and its ordered `issues` describe non-fatal information loss.
 
 | Purpose | Format |
 | --- | --- |
-| General software metadata | CodeMeta 3.0 JSON-LD (`codemeta.json`), the default recommendation |
+| General software metadata | CodeMeta JSON-LD (`codemeta.json`), using 4.0 for new CLI exports unless the recipient requires 3.0 |
 | DOI registration | DataCite XML, using the version required by the registration workflow |
 | Software citation | Citation File Format 1.2.0 (`CITATION.cff`) |
 
@@ -69,10 +70,9 @@ The filename selects only the input format. `convert` always requires
 `--to` to select the output format. Use `--source-version` for the CodeMeta
 input version, `--target-version` (or `--version`) for the output version, and
 `validate --version` for the validation version. CodeMeta input defaults to
-3.0. DataCite XML always requires an explicit version. For CodeMeta conversions
-to formats with a default, omitting the target version keeps the original
-output formatting and selects the default schema version. CodeMeta output
-then defaults to 3.0. Conversions from other input formats require an explicit
+3.0 for both commands. For CodeMeta-to-CodeMeta conversions, output defaults
+to 4.0. Use `--target-version 3.0` to export for a recipient that requires 3.0.
+DataCite XML and conversions from other input formats require an explicit
 target version.
 
 The names `codemeta` and `codemeta.json` are aliases. The names `datacite`
@@ -126,23 +126,39 @@ written as `encodingFormat` in 4.0 and `fileFormat` in 3.0.
 
 ```sh
 mkdir -p build/codemeta-4
-codemeticulous convert --to codemeta --target-version 4.0 \
+codemeticulous convert --to codemeta \
   --output build/codemeta-4/codemeta.json codemeta.json
 codemeticulous validate --version 4.0 build/codemeta-4/codemeta.json
 ```
 
 Use `--source-version 4.0` when converting from the upgraded file.
 
-Codemeticulous upgrades 3.0 to 4.0 directly in the CLI and when the Python API
-uses a `CodeMetaJsonV4()` target with 3.0 input. The CLI writes the migrated
-document, and the Python API returns the validated 4.0 model. The upgrade
-preserves compatible fields such as `@id`, `readme`, and
+For a record that declares CodeMeta 2.0, select the input version explicitly.
+The CLI accepts the 2.0 context DOI and the GitHub URL pinned to the 2.0 tag.
+CodeMeta 2.0 input supports built-in validation and direct upgrades to 4.0.
+
+```sh
+mkdir -p build/codemeta-4
+codemeticulous validate --version 2.0 codemeta.json
+codemeticulous convert --source-version 2.0 --to codemeta \
+  --output build/codemeta-4/codemeta.json codemeta.json
+codemeticulous validate --version 4.0 build/codemeta-4/codemeta.json
+```
+
+The 2.0 upgrade maps `contIntegration` and `embargoDate` to their current
+names. It also accepts the DOI and Software Heritage identifier objects
+used by some archives and preserves their values and property IDs.
+
+Codemeticulous upgrades 2.0 and 3.0 to 4.0 directly in the CLI and when the Python
+API uses a `CodeMetaJsonV4()` target with the corresponding source version.
+The CLI writes the migrated document, and the Python API returns the validated
+4.0 model. The upgrade preserves compatible fields such as `@id`, `readme`, and
 structured programming-language entries. It reports changes in how the 4.0
 context interprets values, retained legacy terms, and any values lost to
 conflicts on stderr. A legacy property can remain under its fully qualified
-3.0 name when 4.0 has no equivalent. The upgrade leaves custom extension
+source-version name when 4.0 has no equivalent. The upgrade leaves custom extension
 values and nested nodes with their own JSON-LD context as supplied.
-Other conversions, including exports to CFF and DataCite, use `SoftwareMetadata`.
+Exports from CodeMeta 3.0 or 4.0 to CFF and DataCite use `SoftwareMetadata`.
 
 ### Prepare metadata for a DOI deposit
 

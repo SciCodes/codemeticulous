@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from pydantic import JsonValue, ValidationError
 from pydantic_core import to_jsonable_python
 
-from codemeticulous.codemeta.models import CODEMETA_V4_CONTEXT, CodeMetaV3, CodeMetaV4
+from codemeticulous.codemeta.models import (
+    CODEMETA_V4_CONTEXT,
+    SOFTWARE_SOURCE_CODE_IRIS,
+    CodeMetaV2,
+    CodeMetaV3,
+    CodeMetaV4,
+    normalize_v2_identifier,
+)
 from codemeticulous.conversion import (
     ConversionError,
     ConversionIssue,
@@ -17,75 +24,75 @@ from codemeticulous.conversion import (
 )
 from codemeticulous.formats import CodeMetaVersion, MetadataFormat
 
-_SCHEMA_V3 = "http://schema.org/"
-_CODEMETA_V3_TERMS = "https://codemeta.github.io/terms/"
+_LEGACY_SCHEMA = "http://schema.org/"
+_LEGACY_CODEMETA_TERMS = "https://codemeta.github.io/terms/"
+
+
+_Report = Callable[[str, str], None]
+_NodeUpgrade = Callable[[dict[str, JsonValue], _Report], None]
+
 
 # These fields can contain JSON-LD nodes. Leave custom extension values opaque.
-_NODE_PROPERTIES = {
-    "@graph",
-    "@included",
-    "@list",
-    "@reverse",
-    "@set",
-    "address",
-    "affiliation",
-    "author",
-    "citation",
-    "contributor",
-    "copyrightHolder",
-    "editor",
-    "encoding",
-    "funder",
-    "hasPart",
-    "hasSourceCode",
-    "identifier",
-    "isPartOf",
-    "isSourceCodeOf",
-    "license",
-    "maintainer",
-    "producer",
-    "programmingLanguage",
-    "provider",
-    "publisher",
-    "referencePublication",
-    "review",
-    "softwareHelp",
-    "softwareRequirements",
-    "softwareSuggestions",
-    "sponsor",
-    "supportingData",
-    "targetProduct",
-}
-_ROOT_ALIASES = {
-    name: field.alias
-    for name, field in CodeMetaV3.model_fields.items()
-    if field.alias and name != field.alias and name not in {"id", "type"}
-}
-_LEGACY_PROPERTIES = {
-    "encoding": _SCHEMA_V3 + "encoding",
-    "position": _SCHEMA_V3 + "position",
-    "softwareSuggestions": _CODEMETA_V3_TERMS + "softwareSuggestions",
-    "funding": _CODEMETA_V3_TERMS + "funding",
-}
-_STRING_CONTEXT_CHANGES = {
+_NODE_PROPERTIES = frozenset(
+    {
+        "@graph",
+        "@included",
+        "@list",
+        "@reverse",
+        "@set",
+        "address",
+        "affiliation",
+        "author",
+        "citation",
+        "contributor",
+        "copyrightHolder",
+        "editor",
+        "encoding",
+        "funder",
+        "hasPart",
+        "hasSourceCode",
+        "identifier",
+        "isPartOf",
+        "isSourceCodeOf",
+        "license",
+        "maintainer",
+        "producer",
+        "programmingLanguage",
+        "provider",
+        "publisher",
+        "referencePublication",
+        "review",
+        "softwareHelp",
+        "softwareRequirements",
+        "softwareSuggestions",
+        "sponsor",
+        "supportingData",
+        "targetProduct",
+    }
+)
+_LINK_TO_TEXT = "kept the string value as text under the 4.0 context, which no longer interprets it as a link"
+_SHARED_STRING_CONTEXT_CHANGES = {
     **dict.fromkeys(
         (
             "applicationCategory",
             "applicationSubCategory",
             "codeRepository",
+            "developmentStatus",
             "identifier",
-            "installUrl",
             "memoryRequirements",
-            "review",
             "softwareRequirements",
             "storageRequirements",
             "url",
         ),
-        "kept the string value as text under the 4.0 context, which no longer interprets it as a link",
+        _LINK_TO_TEXT,
     ),
     "isPartOf": "kept the string value, which the 4.0 context interprets as a link",
     "startDate": "kept the string value, which the 4.0 context types as a date",
     "endDate": "kept the string value, which the 4.0 context types as a date",
+}
+_SHARED_PROPERTY_CONTEXT_CHANGES = {
+    "contributor": "kept the supplied contributor order, which the 4.0 context represents as an ordered JSON-LD list",
+    "maintainer": "kept the value under maintainer, which moved from the CodeMeta vocabulary to schema.org in 4.0",
 }
 
 
@@ -108,6 +115,12 @@ def _explicit_links(value: JsonValue) -> JsonValue:
     return value
 
 
+def _explicit_date(value: JsonValue) -> JsonValue:
+    if isinstance(value, str):
+        return {"@value": value, "@type": _LEGACY_SCHEMA + "Date"}
+    return value
+
+
 def _same_json_value(left: JsonValue, right: JsonValue) -> bool:
     # Python equality considers both booleans and numbers equal to 0 or 1.
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
@@ -115,28 +128,120 @@ def _same_json_value(left: JsonValue, right: JsonValue) -> bool:
 
 def _keep_legacy(
     node: dict[str, JsonValue],
-    key: str,
-    value: JsonValue,
-    path: str,
-    issues: list[ConversionIssue],
+    source: str,
+    iri: str,
+    report: _Report,
+    encode: Callable[[JsonValue], JsonValue] | None = None,
 ) -> None:
-    if key not in node or _same_json_value(node[key], value):
-        node[key] = value
-        _report(issues, path, f"kept the original value under legacy property {key!r}")
-    else:
-        _report(
-            issues,
-            path,
-            f"omitted the original value because it conflicts with {key!r}",
+    if source not in node:
+        return
+    value = node.pop(source)
+    if encode is not None:
+        value = encode(value)
+    if iri in node and not _same_json_value(node[iri], value):
+        report(source, f"omitted the original value because it conflicts with {iri!r}")
+        return
+    node[iri] = value
+    report(source, f"kept the original value under legacy property {iri!r}")
+
+
+def _rename(
+    node: dict[str, JsonValue],
+    source: str,
+    target: str,
+    report: _Report,
+    *,
+    legacy_iri: str,
+    encode_legacy: Callable[[JsonValue], JsonValue],
+    string_notice: str | None = None,
+) -> None:
+    if source not in node:
+        return
+    if target in node and not _same_json_value(node[target], node[source]):
+        _keep_legacy(node, source, legacy_iri, report, encode_legacy)
+        return
+    value = node.pop(source)
+    node[target] = value
+    if string_notice is None:
+        report(source, f"moved the value to {target}")
+    elif _has_string(value):
+        report(source, string_notice)
+
+
+def _upgrade_v3_node_to_v4(node: dict[str, JsonValue], report: _Report) -> None:
+    _rename(
+        node,
+        "fileFormat",
+        "encodingFormat",
+        report,
+        legacy_iri=_LEGACY_SCHEMA + "fileFormat",
+        encode_legacy=_explicit_links,
+        string_notice="moved the value to encodingFormat, which reads strings as text in the 4.0 context",
+    )
+    _keep_legacy(node, "encoding", _LEGACY_SCHEMA + "encoding", report)
+    _keep_legacy(node, "position", _LEGACY_SCHEMA + "position", report)
+    _keep_legacy(
+        node,
+        "softwareSuggestions",
+        _LEGACY_CODEMETA_TERMS + "softwareSuggestions",
+        report,
+        _explicit_links,
+    )
+    _keep_legacy(node, "funding", _LEGACY_CODEMETA_TERMS + "funding", report)
+
+
+def _upgrade_v2_node_to_v4(node: dict[str, JsonValue], report: _Report) -> None:
+    if node.get("review") is not None:
+        report(
+            "review",
+            "review was undefined in the 2.0 context; the 4.0 context maps it to schema.org/review and interprets string values as links",
         )
+    type_key = "@type" if "@type" in node else "type"
+    node_type = node.get(type_key)
+    if isinstance(node_type, str) and node_type in SOFTWARE_SOURCE_CODE_IRIS:
+        node[type_key] = "SoftwareSourceCode"
+        report(type_key, "compacted the software source code type")
+
+    if "identifier" in node:
+        normalized = normalize_v2_identifier(node["identifier"])
+        if normalized != node["identifier"]:
+            node["identifier"] = normalized
+            report(
+                "identifier",
+                "mapped archive DOI or SWHID identifier types to PropertyValue and kept their values and property IDs",
+            )
+    if _has_string(node.get("releaseNotes")):
+        report("releaseNotes", _LINK_TO_TEXT)
+    _keep_legacy(node, "creator", _LEGACY_SCHEMA + "creator", report)
+    _rename(
+        node,
+        "contIntegration",
+        "continuousIntegration",
+        report,
+        legacy_iri=_LEGACY_CODEMETA_TERMS + "contIntegration",
+        encode_legacy=_explicit_links,
+    )
+    _rename(
+        node,
+        "embargoDate",
+        "embargoEndDate",
+        report,
+        legacy_iri=_LEGACY_CODEMETA_TERMS + "embargoDate",
+        encode_legacy=_explicit_date,
+    )
+    _upgrade_v3_node_to_v4(node, report)
 
 
 def _migrate_value(
-    value: JsonValue, path: str, issues: list[ConversionIssue]
+    value: JsonValue,
+    path: str,
+    issues: list[ConversionIssue],
+    upgrade: _NodeUpgrade,
+    node_properties: frozenset[str],
 ) -> JsonValue:
     if isinstance(value, list):
         return [
-            _migrate_value(item, f"{path}[{index}]", issues)
+            _migrate_value(item, f"{path}[{index}]", issues, upgrade, node_properties)
             for index, item in enumerate(value)
         ]
     if isinstance(value, dict):
@@ -145,66 +250,68 @@ def _migrate_value(
                 issues, path, "kept the nested JSON-LD context and its values unchanged"
             )
         elif "@value" not in value:
-            return _migrate_node(value, path, issues)
+            return _migrate_node(value, path, issues, upgrade, node_properties)
     return value
 
 
 def _migrate_node(
-    document: dict[str, JsonValue], path: str, issues: list[ConversionIssue]
+    document: dict[str, JsonValue],
+    path: str,
+    issues: list[ConversionIssue],
+    upgrade: _NodeUpgrade,
+    node_properties: frozenset[str],
 ) -> dict[str, JsonValue]:
     node = document.copy()
     prefix = f"{path}." if path else ""
     for key, value in document.items():
         property_path = f"{prefix}{key}"
-        if key in _NODE_PROPERTIES:
-            node[key] = _migrate_value(value, property_path, issues)
-        if (context_change := _STRING_CONTEXT_CHANGES.get(key)) and _has_string(value):
-            _report(issues, property_path, context_change)
-
-    if "fileFormat" in node:
-        value = node.pop("fileFormat")
-        if "encodingFormat" not in node or _same_json_value(
-            node["encodingFormat"], value
-        ):
-            node["encodingFormat"] = value
-            if _has_string(value):
-                _report(
-                    issues,
-                    f"{prefix}fileFormat",
-                    "moved the value to encodingFormat, which reads strings as text in the 4.0 context",
-                )
-        else:
-            _keep_legacy(
-                node,
-                _SCHEMA_V3 + "fileFormat",
-                _explicit_links(value),
-                f"{prefix}fileFormat",
-                issues,
+        if key in node_properties:
+            node[key] = _migrate_value(
+                value, property_path, issues, upgrade, node_properties
             )
-    for name, legacy_key in _LEGACY_PROPERTIES.items():
-        if name in node:
-            value = node.pop(name)
-            if name == "softwareSuggestions":
-                value = _explicit_links(value)
-            _keep_legacy(node, legacy_key, value, f"{prefix}{name}", issues)
+        if (notice := _SHARED_STRING_CONTEXT_CHANGES.get(key)) and _has_string(value):
+            _report(issues, property_path, notice)
+        elif value is not None and (
+            notice := _SHARED_PROPERTY_CONTEXT_CHANGES.get(key)
+        ):
+            _report(issues, property_path, notice)
+
+    def report(key: str, message: str) -> None:
+        _report(issues, f"{prefix}{key}", message)
+
+    upgrade(node, report)
     return node
 
 
-def migrate_codemeta_v3_to_v4(
+def migrate_codemeta_to_v4(
     source: Mapping[str, object],
+    source_version: CodeMetaVersion,
 ) -> tuple[ConversionResult[CodeMetaV4], dict[str, JsonValue]]:
     """Validate both versions and preserve submitted JSON values where possible."""
+    if source_version is CodeMetaVersion.V2_0:
+        source_model: type[CodeMetaV2] | type[CodeMetaV3] = CodeMetaV2
+        upgrade = _upgrade_v2_node_to_v4
+        node_properties = _NODE_PROPERTIES | {"creator"}
+    elif source_version is CodeMetaVersion.V3_0:
+        source_model = CodeMetaV3
+        upgrade = _upgrade_v3_node_to_v4
+        node_properties = _NODE_PROPERTIES
+    else:
+        raise KeyError((source_version, CodeMetaVersion.V4_0))
     submitted = dict(source)
     try:
-        CodeMetaV3.model_validate(submitted)
+        source_model.model_validate(submitted)
     except ValidationError as exc:
-        raise ConversionError(f"Invalid CodeMeta 3.0 source: {exc}") from exc
+        raise ConversionError(
+            f"Invalid CodeMeta {source_version.value} source: {exc}"
+        ) from exc
 
     # Retain submitted values and shape instead of serializing the validation model.
     source_document: dict[str, JsonValue] = to_jsonable_python(submitted, by_alias=True)
     document = source_document.copy()
-    for name, alias in _ROOT_ALIASES.items():
-        if name in document:
+    for name, field in source_model.model_fields.items():
+        alias = field.alias
+        if alias and name != alias and name not in {"id", "type"} and name in document:
             document[alias] = document.pop(name)
     if "encoding_format" in document and "encodingFormat" not in document:
         document["encodingFormat"] = document.pop("encoding_format")
@@ -212,7 +319,7 @@ def migrate_codemeta_v3_to_v4(
     if "@type" not in document and "type" not in document:
         document["@type"] = "SoftwareSourceCode"
     issues: list[ConversionIssue] = []
-    migrated = _migrate_node(document, "", issues)
+    migrated = _migrate_node(document, "", issues, upgrade, node_properties)
     try:
         value = CodeMetaV4.model_validate(migrated)
     except ValidationError as exc:

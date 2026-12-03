@@ -35,6 +35,7 @@ class SoftwareMetadataVersion(Enum):
 
 
 class CodeMetaVersion(Enum):
+    V2_0 = "2.0"
     V3_0 = "3.0"
     V4_0 = "4.0"
 

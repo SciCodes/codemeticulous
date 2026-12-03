@@ -98,6 +98,7 @@ def main() -> None:
                 "validate",
                 "--schema",
                 "profile.json",
+                "--check-input-model",
                 "--discover",
                 ".",
                 "--report",
@@ -117,21 +118,27 @@ def main() -> None:
         ):
             raise RuntimeError(f"Unexpected validation summary: {summary}")
 
-        for format_name, output, version_options in (
-            ("codemeta.json", "4.0/codemeta.json", ("--version", "4.0")),
-            ("cff", "CITATION.cff", ()),
-            ("datacite.xml", "4.5/datacite.xml", ("--version", "4.5")),
-            ("datacite.xml", "4.6/datacite.xml", ("--version", "4.6")),
-            ("datacite.xml", "4.7/datacite.xml", ("--version", "4.7")),
+        for format_name, output, export_version, validation_version in (
+            ("codemeta.json", "4.0/codemeta.json", None, "4.0"),
+            ("cff", "CITATION.cff", None, None),
+            ("datacite.xml", "4.5/datacite.xml", "4.5", "4.5"),
+            ("datacite.xml", "4.6/datacite.xml", "4.6", "4.6"),
+            ("datacite.xml", "4.7/datacite.xml", "4.7", "4.7"),
         ):
             (root / output).parent.mkdir(exist_ok=True)
+            export_options = (
+                ("--target-version", export_version) if export_version else ()
+            )
+            validation_options = (
+                ("--version", validation_version) if validation_version else ()
+            )
             subprocess.run(
                 [
                     cli,
                     "convert",
                     "--to",
                     format_name,
-                    *version_options,
+                    *export_options,
                     "--output",
                     output,
                     "codemeta.json",
@@ -140,7 +147,7 @@ def main() -> None:
                 check=True,
             )
             subprocess.run(
-                [cli, "validate", *version_options, output],
+                [cli, "validate", *validation_options, output],
                 cwd=root,
                 check=True,
             )
@@ -154,6 +161,8 @@ def main() -> None:
                 "4.0",
                 "--to",
                 "codemeta",
+                "--target-version",
+                "3.0",
                 "4.0/codemeta.json",
             ],
             cwd=root,
@@ -184,6 +193,52 @@ def main() -> None:
                 or record.get("continuousIntegration") != ci
             ):
                 raise RuntimeError("CodeMeta development links did not round-trip")
+        legacy_path = root / "2.0" / "codemeta.json"
+        legacy_path.parent.mkdir()
+        legacy_path.write_text(
+            json.dumps(
+                {
+                    "@context": "https://doi.org/10.5063/schema/codemeta-2.0",
+                    "@type": "https://schema.org/SoftwareSourceCode",
+                    "name": "Archived example",
+                    "identifier": [{"@type": "doi", "value": "10.1234/example"}],
+                    "contIntegration": ci,
+                }
+            ),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [cli, "validate", "--version", "2.0", str(legacy_path)],
+            cwd=root,
+            check=True,
+        )
+        legacy_upgrade = subprocess.check_output(
+            [
+                cli,
+                "convert",
+                "--source-version",
+                "2.0",
+                "--to",
+                "codemeta",
+                str(legacy_path),
+            ],
+            cwd=root,
+            text=True,
+        )
+        upgraded_record = json.loads(legacy_upgrade)
+        if (
+            upgraded_record.get("@context") != "https://w3id.org/codemeta/4.0"
+            or upgraded_record.get("continuousIntegration") != ci
+            or upgraded_record.get("identifier")
+            != [
+                {
+                    "@type": "PropertyValue",
+                    "value": "10.1234/example",
+                    "propertyID": "doi",
+                }
+            ]
+        ):
+            raise RuntimeError("CodeMeta 2.0 upgrade did not preserve archive metadata")
         if args.check_skill:
             check_skill_installation(cli, root)
     print(f"Installed Codemeticulous {installed} passed the CLI smoke test.")

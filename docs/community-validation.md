@@ -14,10 +14,11 @@ codemeticulous validate --schema repository.schema.json --discover records \
 - `--schema PATH` applies one community profile to the original JSON document.
   The profile sees submitted values and field names before any model defaults,
   coercion, or migration. This option is available for CodeMeta.
-- With `--schema`, use `--version 4.0` to check both the profile and the
-  CodeMeta 4.0 model. Use `--check-input-model` to add the default 3.0 model
-  check without specifying a version. A profile can constrain a version on
-  its own. Without `--schema`, CodeMeta validation uses the selected model.
+- With `--schema`, use `--version 2.0`, `3.0`, or `4.0` to check both the
+  profile and the selected CodeMeta model. Use `--check-input-model` to add
+  the default 3.0 model check without specifying a version. A profile can
+  constrain a version on its own. Without `--schema`, CodeMeta validation
+  uses the selected model.
 - A single invocation accepts multiple input paths. It prepares the profile
   once and continues processing after individual file failures.
 

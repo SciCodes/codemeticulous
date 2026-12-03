@@ -287,7 +287,7 @@ def test_bare_spdx_license_survives_codemeta_conversion() -> None:
     assert result.value.rightsList[0].rightsIdentifier == "MIT"
 
 
-@pytest.mark.parametrize("source_version", list(CodeMetaVersion))
+@pytest.mark.parametrize("source_version", [CodeMetaVersion.V3_0, CodeMetaVersion.V4_0])
 def test_canonical_metadata_retains_development_links_and_unmapped_source_values(
     source_version: CodeMetaVersion,
 ) -> None:

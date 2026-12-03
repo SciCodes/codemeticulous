@@ -4,10 +4,11 @@ import yaml
 from pathlib import Path
 from typing import Any, Literal
 
-from codemeticulous import Cff, CodeMetaJson, DataCiteJson
+from codemeticulous import Cff, CodeMetaJson, CodeMetaJsonV4, DataCiteJson
 
 VALIDATION_MODELS = {
     "codemeta": CodeMetaJson.model,
+    "codemeta-4.0": CodeMetaJsonV4.model,
     "cff": Cff.model,
     "datacite": DataCiteJson.model,
 }

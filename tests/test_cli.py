@@ -50,7 +50,7 @@ def test_cli_codemeta_aliases_share_the_same_default(tmp_path: Path) -> None:
         cli, ["convert", "-f", "codemeta", "-t", "codemeta", str(source)]
     )
     assert default.exit_code == 0, default.output
-    assert json.loads(default.stdout)["@context"] == "https://w3id.org/codemeta/3.0"
+    assert json.loads(default.stdout)["@context"] == "https://w3id.org/codemeta/4.0"
     for source_name, target_name in (
         ("codemeta", "codemeta.json"),
         ("codemeta.json", "codemeta"),
@@ -60,9 +60,11 @@ def test_cli_codemeta_aliases_share_the_same_default(tmp_path: Path) -> None:
         unversioned = runner.invoke(cli, args)
         assert unversioned.exit_code == 0, unversioned.output
         assert unversioned.stdout == default.stdout
-        versioned = runner.invoke(cli, [*args, "--version", "3.0"])
+        versioned = runner.invoke(cli, [*args, "--target-version", "3.0"])
         assert versioned.exit_code == 0, versioned.output
-        assert json.loads(versioned.stdout)["name"] == "Tool"
+        payload = json.loads(versioned.stdout)
+        assert payload["name"] == "Tool"
+        assert payload["@context"] == "https://w3id.org/codemeta/3.0"
 
 
 def test_cli_converts_and_validates_conventional_citation_paths(tmp_path: Path) -> None:
@@ -170,7 +172,16 @@ def test_cli_selects_codemeta_source_and_target_versions_independently(
     assert default_source.exit_code == 1, default_source.output
     assert "https://w3id.org/codemeta/3.0" in default_source.stderr
 
-    converted = runner.invoke(cli, [*args, "--source-version", "4.0"])
+    v4_options = [*args, "--source-version", "4.0"]
+    default_target = runner.invoke(cli, v4_options)
+    explicit_v4 = runner.invoke(cli, [*v4_options, "--target-version", "4.0"])
+    assert default_target.exit_code == explicit_v4.exit_code == 0
+    assert default_target.stdout == explicit_v4.stdout
+    assert (
+        json.loads(default_target.stdout)["@context"] == "https://w3id.org/codemeta/4.0"
+    )
+
+    converted = runner.invoke(cli, [*v4_options, "--target-version", "3.0"])
     assert converted.exit_code == 0, converted.output
     assert "funding: omitted CodeMeta field" in converted.stderr
     assert "citation[0]: omitted free-text citation" in converted.stderr
@@ -191,13 +202,15 @@ def test_cli_selects_codemeta_source_and_target_versions_independently(
     assert "fileFormat" not in v4
 
 
-@pytest.mark.parametrize("command", ["convert", "validate"])
 @pytest.mark.parametrize(
-    "format_name, version_args, expected",
+    "command, format_name, version_args, expected",
     [
-        ("codemeta.json", ["--version", "5.0"], "3.0, 4.0"),
-        ("datacite.json", ["--version", "4.7"], "4.6"),
-        ("datacite.xml", [], "4.5, 4.6, 4.7"),
+        ("convert", "codemeta.json", ["--version", "2.0"], "3.0, 4.0"),
+        ("validate", "codemeta.json", ["--version", "5.0"], "2.0, 3.0, 4.0"),
+        ("convert", "datacite.json", ["--version", "4.7"], "4.6"),
+        ("validate", "datacite.json", ["--version", "4.7"], "4.6"),
+        ("convert", "datacite.xml", [], "4.5, 4.6, 4.7"),
+        ("validate", "datacite.xml", [], "4.5, 4.6, 4.7"),
     ],
 )
 def test_cli_reports_version_usage_errors(
@@ -639,27 +652,28 @@ def test_cli_reports_conversion_issues_before_serialization_failure() -> None:
     assert "DataCite XML requires a DOI identifier" in result.stderr
 
 
-def test_cli_validation_failure_is_nonzero() -> None:
+def test_cli_validates_codemeta_fixtures_by_version() -> None:
+    fixtures = Path(__file__).parent / "data"
     runner = CliRunner()
-    with runner.isolated_filesystem():
-        with open("input.json", "w", encoding="utf-8") as file:
-            json.dump({"@type": "SoftwareSourceCode"}, file)
+    args = ["validate", "--format", "codemeta"]
+    v3 = runner.invoke(
+        cli,
+        [
+            *args,
+            str(fixtures / "codemeta/valid/chime.json"),
+            str(fixtures / "codemeta/valid/codemetar.json"),
+        ],
+    )
+    assert v3.exit_code == 0, v3.output
 
-        result = runner.invoke(
-            cli,
-            [
-                "validate",
-                "--format",
-                "codemeta",
-                "--version",
-                "3.0",
-                "input.json",
-            ],
-        )
-
-    assert result.exit_code != 0
-    assert "Failed to validate" in result.stderr
-    assert "Missing required field 'name'" in result.stderr
+    v4_args = [*args, "--version", "4.0"]
+    v4_fixtures = fixtures / "codemeta-4.0"
+    valid = runner.invoke(cli, [*v4_args, str(v4_fixtures / "valid/minimal.json")])
+    assert valid.exit_code == 0, valid.output
+    invalid = runner.invoke(cli, [*v4_args, str(v4_fixtures / "invalid/noname.json")])
+    assert invalid.exit_code == 1, invalid.output
+    assert "Failed to validate" in invalid.stderr
+    assert "Missing required field 'name'" in invalid.stderr
 
 
 def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
@@ -668,6 +682,7 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
     source.write_text(
         json.dumps(
             {
+                "@context": "https://w3id.org/codemeta/4.0",
                 "name": "Tool",
                 "identifier": "https://doi.org/10.1234/tool",
                 "author": {"@type": "Person", "name": "Ada"},
@@ -683,8 +698,8 @@ def test_cli_round_trips_versioned_datacite_xml(tmp_path: Path) -> None:
             cli,
             [
                 "convert",
-                "-f",
-                "codemeta",
+                "--source-version",
+                "4.0",
                 "-t",
                 "datacite.xml",
                 "--version",

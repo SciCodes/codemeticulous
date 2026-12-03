@@ -7,7 +7,7 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from pydantic_core import to_jsonable_python
 
 from codemeticulous.codemeta.convert import codemeta_to_software_metadata
-from codemeticulous.codemeta.migrate import migrate_codemeta_v3_to_v4
+from codemeticulous.codemeta.migrate import migrate_codemeta_to_v4
 from codemeticulous.codemeta.models import CodeMetaV3, CodeMetaV4
 from codemeticulous.conversion import ConversionError, ConversionResult, Transformation
 from codemeticulous.formats import (
@@ -42,10 +42,19 @@ def _direct_codemeta_upgrade(
     source_data: SourceData,
     source_version: CodeMetaVersion | None,
 ) -> tuple[ConversionResult[ModelT], dict[str, JsonValue]] | None:
+    if source_version is CodeMetaVersion.V2_0:
+        if source_format is not MetadataFormat.CODEMETA or not isinstance(
+            target, CodeMetaJsonV4
+        ):
+            raise ConversionError(
+                "CodeMeta 2.0 input is supported for upgrades to 4.0."
+            )
+        if not isinstance(source_data, Mapping):
+            raise ConversionError("CodeMeta 2.0 source data must be a mapping.")
     if (
         source_format is not MetadataFormat.CODEMETA
         or not isinstance(target, CodeMetaJsonV4)
-        or source_version not in (None, CodeMetaVersion.V3_0)
+        or source_version is CodeMetaVersion.V4_0
         or (source_version is None and isinstance(source_data, CodeMetaV4))
     ):
         return None
@@ -55,7 +64,9 @@ def _direct_codemeta_upgrade(
         )
     if not isinstance(source_data, Mapping):
         raise ConversionError("codemeta source data must be a mapping or CodeMetaV3")
-    result, document = migrate_codemeta_v3_to_v4(source_data)
+    result, document = migrate_codemeta_to_v4(
+        source_data, source_version or CodeMetaVersion.V3_0
+    )
     # CodeMetaJsonV4 binds the target's model type to CodeMetaV4.
     return cast(ConversionResult[ModelT], result), document
 
