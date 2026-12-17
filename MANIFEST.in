@@ -1,5 +1,6 @@
 include CHANGELOG.md CITATION.cff codemeta.json
 include docs/*.md docs/examples/awkward-array-conversion-report.json
+include docs/examples/comses_release_urls.py
 recursive-include schema *.json
 recursive-include codemeticulous/datacite/schemas *.md *.xsd
 recursive-include tests *.py *.json *.cff LICENSE

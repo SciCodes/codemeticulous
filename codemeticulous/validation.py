@@ -31,6 +31,7 @@ PROFILE_FORMATS = ("date", "email", "ipv4", "ipv6", "regex", "uuid")
 
 
 class Finding(TypedDict):
+    severity: NotRequired[str]
     check: str
     pointer: str
     message: str

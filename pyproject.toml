@@ -53,6 +53,7 @@ exclude = ["tests*"]
 
 [tool.setuptools.package-data]
 "codemeticulous" = ["py.typed"]
+"codemeticulous.codemeta" = ["contexts/*.json"]
 "codemeticulous.cff" = ["schemas/*/schema.json"]
 "codemeticulous.datacite.schemas" = [
     "NOTICE.md",

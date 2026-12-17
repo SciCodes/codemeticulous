@@ -11,7 +11,7 @@ from typing import Literal, NotRequired, TypedDict
 
 from codemeticulous.validation import Finding
 
-FileOutcome = Literal["passed", "failed", "unreadable", "malformed"]
+FileOutcome = Literal["passed", "failed", "unreadable", "malformed", "incomplete"]
 
 
 class FindingCount(TypedDict):
@@ -28,6 +28,8 @@ class SummaryRecord(TypedDict):
     unreadable: int
     malformed: int
     discovery_errors: int
+    incomplete: NotRequired[int]
+    warnings: NotRequired[int]
     top_findings: list[FindingCount]
 
 
@@ -78,6 +80,7 @@ class CollectionSummary:
     outcomes: Counter[FileOutcome] = field(default_factory=Counter)
     findings: Counter[tuple[str, str]] = field(default_factory=Counter)
     discovery_errors: int = 0
+    warnings: int = 0
 
     @property
     def files(self) -> int:
@@ -85,7 +88,8 @@ class CollectionSummary:
 
     def record(self, outcome: FileOutcome, findings: list[Finding]) -> None:
         self.outcomes[outcome] += 1
-        if outcome == "failed":
+        self.warnings += sum(f.get("severity") == "warning" for f in findings)
+        if outcome == "failed" or any(f.get("severity") == "warning" for f in findings):
             self.findings.update(
                 {(finding["check"], finding.get("keyword", "")) for finding in findings}
             )
@@ -99,7 +103,7 @@ class CollectionSummary:
             if keyword:
                 group["keyword"] = keyword
             top_findings.append(group)
-        return {
+        record: SummaryRecord = {
             "type": "summary",
             "files": self.files,
             "passed": self.outcomes["passed"],
@@ -109,3 +113,8 @@ class CollectionSummary:
             "discovery_errors": self.discovery_errors,
             "top_findings": top_findings,
         }
+        if self.outcomes["incomplete"]:
+            record["incomplete"] = self.outcomes["incomplete"]
+        if self.warnings:
+            record["warnings"] = self.warnings
+        return record
