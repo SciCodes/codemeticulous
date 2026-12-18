@@ -73,7 +73,7 @@ An example profile for a repository that requires a description and license:
 ## Results
 
 The default report is readable terminal output. With `--report jsonl`, stdout
-contains one JSON object per file with `file`, `result` (`pass` or `fail`), an
+contains one JSON object per file with `file`, `result` (`pass`, `fail`, or `incomplete`), an
 optional `profile` name, and `findings`. Each finding contains `check`, `pointer`,
 `message`, and, where available, `keyword`. JSON Pointers refer to the submitted
 document. The empty pointer denotes its root. A missing-property finding points
@@ -84,7 +84,7 @@ Add `--summary` for collection totals. The text report prints totals and a
 ranked list of the most widespread validation findings. With
 `--report jsonl --summary`, append a final record with `type: "summary"`,
 `files`, `passed`, `failed`, `unreadable`, `malformed`, `discovery_errors`,
-and `top_findings`. The four file outcomes are mutually exclusive and sum to
+and `top_findings`. Term checks add an `incomplete` count when applicable. The file outcomes are mutually exclusive and sum to
 `files`. The `failed` count covers validation failures, while `malformed`
 includes input the selected loader cannot parse or interpret.
 
@@ -94,9 +94,42 @@ Branch details remain available in the per-file findings. Sort by descending
 file count, then by check and keyword.
 
 Exit `0` when at least one file is processed and every file passes, `1` for an
-empty scan, a traversal error, or any unreadable, malformed, or failing input,
+empty scan, a traversal error, or any unreadable, malformed, failing, or incompletely checked input,
 and `2` for invalid command or profile configuration. Configuration errors are
 reported once on stderr before input processing begins.
 
-Version-aware vocabulary checks and SHACL graph validation can use this
-reporting format in a later release.
+## Check CodeMeta terms in JSON-LD
+
+Use `--url` to fetch a record or `--check-terms` to read a saved copy. Both
+run the same property-name checks using the bundled CodeMeta contexts.
+
+```sh
+codemeticulous validate --url 'https://hssi.hsdcloud.org/api/view/software/geospacelab/?view=jsonld' --fallback-version 4.0 --report jsonl --summary
+codemeticulous validate --check-terms record.json --fallback-version 4.0 --report jsonl --summary
+```
+
+The term checker compares property names in compact JSON objects with the bundled
+`codemeta.jsonld` contexts from CodeMeta tags 2.0, 3.0, 3.1 and 4.0. A recognized
+versioned context selects the vocabulary, otherwise the fallback defaults to 3.0.
+The checker handles inline prefixes and @vocab. Full JSON-LD expansion, graph
+validation and property range checks are outside the scope of term checks. Extension warnings allow a passing exit status.
+When an unsupported context prevents checking a subtree, the record includes
+`term_coverage: "incomplete"` and the command exits 1. A simultaneous profile
+failure takes precedence in the result and the collection outcome counts.
+
+URL validation requests `application/ld+json` first. On HTTP 406 it requests HTML
+or JSON and inspects the response media type. HTML pages must embed a software
+JSON-LD record. An ordinary JSON response must include a JSON-LD context.
+
+Use `--urls-from FILE` for a UTF-8 list of release URLs, one per line, or
+`--urls-from -` for stdin. Blank lines are skipped. Explicit files come first,
+then discovered files, explicit URLs and listed URLs. `--limit N` caps the
+total number attempted across all inputs, including failures.
+
+The standalone [CoMSES example](examples/comses_release_urls.py) produces release
+URLs in catalog order. From the repository root:
+
+```sh
+python docs/examples/comses_release_urls.py https://staging.comses.net/codebases/ --limit 3 > releases.txt
+codemeticulous validate --urls-from releases.txt --limit 3 --report jsonl --summary
+```

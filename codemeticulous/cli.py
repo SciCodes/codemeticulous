@@ -4,10 +4,12 @@ import json
 import os
 import stat
 import traceback
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack
+from http.client import HTTPException
+from itertools import chain, islice
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import click
 import yaml
@@ -19,7 +21,9 @@ from referencing.exceptions import Unresolvable
 
 from codemeticulous.cff.models import CitationFileFormat
 from codemeticulous.collection import CollectionSummary, FileOutcome, collection_paths
+from codemeticulous.codemeta.remote import fetch_record
 from codemeticulous.codemeta.models import CodeMetaV2
+from codemeticulous.codemeta.terms import VERSIONS, term_findings
 from codemeticulous.conversion import ConversionError, ConversionResult
 from codemeticulous.convert import convert as convert_metadata
 from codemeticulous.datacite.xml import DataCiteXmlParseError, validate_datacite_xml
@@ -33,6 +37,7 @@ from codemeticulous.provenance import validate_collection
 from codemeticulous.serialization import serialize
 from codemeticulous.validation import (
     Finding,
+    _reject_json_constant,
     cff_validator,
     datacite_json_validator,
     load_cff_document,
@@ -365,6 +370,28 @@ def _write_checked_output(
 
 @cli.command(name="validate", epilog=_format_and_version_help(validation=True))
 @click.option(
+    "--url",
+    "urls",
+    multiple=True,
+    help="Fetch JSON-LD over HTTP(S) and enable --check-terms.",
+)
+@click.option(
+    "--urls-from",
+    type=click.File("r", encoding="utf-8-sig"),
+    metavar="FILE",
+    help="Read one release URL per line; use - for stdin. Enables --check-terms.",
+)
+@click.option(
+    "--check-terms",
+    is_flag=True,
+    help="Check property names in saved JSON-LD against the CodeMeta vocabulary. Enabled by --url and --urls-from.",
+)
+@click.option(
+    "--fallback-version",
+    type=click.Choice(VERSIONS),
+    help="Fallback CodeMeta version for term checks (default 3.0).",
+)
+@click.option(
     "-f",
     "--format",
     "format_name",
@@ -411,9 +438,20 @@ def _write_checked_output(
     metavar="GLOB",
     help="Skip matching directories during discovery (repeatable).",
 )
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1),
+    help="Process at most N input records in input order.",
+    metavar="N",
+)
 @click.option("--summary", is_flag=True, help="Report collection totals and findings.")
 @click.argument("input_files", nargs=-1, type=click.Path(readable=False))
 def validate(
+    limit: int | None,
+    urls: tuple[str, ...],
+    urls_from: TextIO | None,
+    check_terms: bool,
+    fallback_version: str | None,
     format_name: str | None,
     input_files: tuple[str, ...],
     version: str | None,
@@ -425,9 +463,23 @@ def validate(
     excludes: tuple[str, ...],
     summary: bool,
 ) -> None:
-    """Validate one or more metadata files of the same format."""
-    if not input_files and not roots:
-        raise click.UsageError("Provide an input file or --discover ROOT.")
+    """Validate metadata files or check CodeMeta terms in JSON-LD from a URL."""
+    check_terms = (
+        check_terms
+        or bool(urls)
+        or urls_from is not None
+        or fallback_version is not None
+    )
+    if check_terms:
+        if format_name and TARGET_FORMATS[format_name] is not MetadataFormat.CODEMETA:
+            raise click.UsageError("Term checks require CodeMeta.")
+        if version or check_input_model:
+            raise click.UsageError("Use --fallback-version for CodeMeta term checks.")
+        format_name = "codemeta"
+    if not input_files and not roots and not urls and urls_from is None:
+        raise click.UsageError(
+            "Provide an input file, --discover ROOT, --url URL, or --urls-from FILE."
+        )
     if format_name is None:
         formats = {_infer_input_format(path, "--format") for path in input_files}
         if roots:
@@ -485,24 +537,55 @@ def validate(
         totals.discovery_errors += 1
         click.echo(f"Discovery error: {exc}", err=True)
 
-    for input_file in collection_paths(input_files, roots, excludes, discovery_error):
-        try:
-            outcome, findings = _validate_file(
-                input_file, validator, model, verbose, xml_version
+    sources = collection_paths(input_files, roots, excludes, discovery_error)
+
+    def manifest_urls() -> Iterator[str]:
+        if urls_from is not None:
+            try:
+                for line in urls_from:
+                    if url := line.strip():
+                        yield url
+            except (OSError, UnicodeError) as exc:
+                discovery_error(OSError(f"{urls_from.name}: {exc}"))
+
+    inputs = chain(
+        ((p, False) for p in sources), ((u, True) for u in chain(urls, manifest_urls()))
+    )
+    for input_file, remote in islice(inputs, limit):
+        metadata: dict[str, str] = {}
+        if check_terms:
+            outcome, findings, metadata = _validate_terms(
+                input_file, remote, fallback_version or "3.0", validator
             )
-        except Unresolvable as exc:
-            raise click.UsageError(f"Cannot apply schema {schema_path}: {exc}") from exc
+        else:
+            try:
+                outcome, findings = _validate_file(
+                    input_file, validator, model, verbose, xml_version
+                )
+            except Unresolvable as exc:
+                raise click.UsageError(
+                    f"Cannot apply schema {schema_path}: {exc}"
+                ) from exc
         totals.record(outcome, findings)
 
         if report == "jsonl":
             record = {
                 "file": input_file,
-                "result": "fail" if findings else "pass",
+                **metadata,
+                "result": {"passed": "pass", "incomplete": "incomplete"}.get(
+                    outcome, "fail"
+                ),
                 "findings": findings,
             }
             if profile_name is not None:
                 record["profile"] = profile_name
             click.echo(json.dumps(record))
+        elif check_terms and metadata:
+            click.echo(
+                f"{input_file} {outcome} CodeMeta {metadata['version']} ({metadata['version_source']})."
+            )
+            for finding in findings:
+                _print_finding(finding, profile_name)
         elif findings:
             click.echo(f"Failed to validate {input_file}:", err=True)
             for finding in findings:
@@ -527,6 +610,47 @@ def validate(
         or totals.outcomes["passed"] != totals.files
     ):
         raise click.exceptions.Exit(1)
+
+
+def _validate_terms(
+    source: str, remote: bool, fallback: str, validator: Draft202012Validator | None
+) -> tuple[FileOutcome, list[Finding], dict[str, str]]:
+    try:
+        metadata: dict[str, str] = {}
+        if remote:
+            data, metadata = fetch_record(source)
+        else:
+            data = json.loads(
+                Path(source).read_bytes(), parse_constant=_reject_json_constant
+            )
+        version, reason, findings = term_findings(data, fallback)
+        errors = (
+            [schema_finding(e, "community-schema") for e in validator.iter_errors(data)]
+            if validator is not None
+            else []
+        )
+        incomplete = any(f.get("keyword") == "unsupported-context" for f in findings)
+        outcome: FileOutcome = "passed"
+        if incomplete:
+            outcome = "incomplete"
+            metadata["term_coverage"] = "incomplete"
+        if errors:
+            outcome = "failed"
+        return (
+            outcome,
+            findings + errors,
+            {"version": version, "version_source": reason, **metadata},
+        )
+    except (OSError, HTTPException, ValueError, RecursionError) as exc:
+        return (
+            (
+                "unreadable"
+                if isinstance(exc, (OSError, HTTPException))
+                else "malformed"
+            ),
+            [{"check": "input", "pointer": "", "message": str(exc)}],
+            {},
+        )
 
 
 def _validate_file(
@@ -605,6 +729,8 @@ def _print_summary(totals: CollectionSummary, report: str) -> None:
         f"{record['malformed']} malformed, "
         f"{record['discovery_errors']} discovery {discovery_label}."
     )
+    if record.get("incomplete"):
+        click.echo(f"Incomplete term checks: {record['incomplete']}")
     if record["top_findings"]:
         click.echo("Validation findings by affected file count:")
         for group in record["top_findings"]:
@@ -620,6 +746,8 @@ def _print_finding(
     check = finding["check"]
     if check == "community-schema":
         check = f"profile {profile_name!r}"
+    if finding.get("severity") == "warning":
+        check = f"warning {finding.get('keyword')}"
     pointer = finding["pointer"] or "(root)"
     click.echo(f"{indent}[{check}] {pointer}: {finding['message']}", err=True)
     for detail in finding.get("details", []):

@@ -14,7 +14,21 @@ For a renamed file, select the format explicitly. For example, use
 `codemeticulous validate --format codemeta --version 2.0 archive.json`
 before upgrading a CodeMeta V2 record.
 
+## Check CodeMeta terms in JSON-LD
+
+Use `--url` for a published record and `--check-terms` for a saved copy.
+Both commands check property names against the same CodeMeta vocabulary.
+
+```sh
+codemeticulous validate --url 'https://hssi.hsdcloud.org/api/view/software/geospacelab/?view=jsonld' --fallback-version 4.0
+codemeticulous validate --check-terms geospacelab.json --fallback-version 4.0
+```
+
 ## Validate a collection of submissions
+
+To check published records listed in a UTF-8 file, run
+`codemeticulous validate --urls-from releases.txt --limit 3 --summary`.
+Use one URL per line, or pass `--urls-from -` to read standard input.
 
 To check two known CodeMeta V4 submissions together, pass both paths.
 For a directory of submissions, use recursive discovery and request a summary.
